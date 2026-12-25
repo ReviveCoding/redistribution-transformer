@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="396" viewBox="0 0 940 396" role="img" aria-labelledby="title desc">
+  <title id="title">Stage P. RDT v0.1c minus direct KL, mean negative log-likelihood</title>
+  <desc id="desc">Intervals show 99% paired bootstrap uncertainty across groups. Exam favors RDT, Television favors direct KL. The intervals for Family, Survey and the four-task mean cross zero.</desc>
+  <!-- results/c_P.csv, arm=pair, ref=rich_joint. x = 462 + 120000 * difference. -->
+  <rect width="940" height="396" rx="14" fill="#f7f9fc"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#152a42">
+    <text x="26" y="41" font-weight="700" font-size="23">RDT v0.1c vs. direct KL</text>
+    <text x="910" y="40" font-size="17" text-anchor="end" fill="#495c72">Stage P · 99% paired intervals</text>
+    <path d="M26 59H914" stroke="#d1dce7"/>
+    <g font-size="17" font-weight="600">
+      <text x="26" y="91">Task</text>
+      <text x="312" y="91" fill="#07685f" text-anchor="middle">Lower NLL for RDT</text>
+      <text x="612" y="91" fill="#994223" text-anchor="middle">Lower NLL for direct KL</text>
+      <text x="910" y="91" text-anchor="end">Δ NLL</text>
+    </g>
+    <rect x="14" y="292" width="912" height="52" rx="7" fill="#e7edf6"/>
+    <path d="M222 107V351 M342 107V351 M582 107V351 M702 107V351" stroke="#d0dae5" stroke-dasharray="4 4"/>
+    <path d="M462 104V351" stroke="#6a798e" stroke-width="1.6"/>
+    <g fill="#465971" font-size="16" text-anchor="middle">
+      <text x="222" y="375">−0.002</text>
+      <text x="342" y="375">−0.001</text>
+      <text x="462" y="375">0</text>
+      <text x="582" y="375">+0.001</text>
+      <text x="702" y="375">+0.002</text>
+    </g>
+    <g id="exam" font-size="19" font-weight="400">
+      <text x="26" y="137">Exam</text>
+      <path d="M276.154 131H393.339 M276.154 125v12 M393.339 125v12" stroke="#07685f" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="333.965" cy="131" r="6.7" fill="#07685f" stroke="#ffffff" stroke-width="1.8"/>
+      <text x="910" y="137" text-anchor="end" font-family="Consolas, monospace" font-size="18">−0.001067</text>
+    </g>
+    <g id="family" font-size="19" font-weight="400">
+      <text x="26" y="181">Family</text>
+      <path d="M408.308 175H478.343 M408.308 169v12 M478.343 169v12" stroke="#395a83" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="443.703" cy="175" r="6.7" fill="#395a83" stroke="#ffffff" stroke-width="1.8"/>
+      <text x="910" y="181" text-anchor="end" font-family="Consolas, monospace" font-size="18">−0.000152</text>
+    </g>
+    <g id="survey" font-size="19" font-weight="400">
+      <text x="26" y="225">Survey</text>
+      <path d="M441.405 219H512.335 M441.405 213v12 M512.335 213v12" stroke="#395a83" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="476.620" cy="219" r="6.7" fill="#395a83" stroke="#ffffff" stroke-width="1.8"/>
+      <text x="910" y="225" text-anchor="end" font-family="Consolas, monospace" font-size="18">+0.000122</text>
+    </g>
+    <g id="television" font-size="19" font-weight="400">
+      <text x="26" y="269">Television</text>
+      <path d="M598.622 263H716.424 M598.622 257v12 M716.424 257v12" stroke="#994223" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="657.499" cy="263" r="6.7" fill="#994223" stroke="#ffffff" stroke-width="1.8"/>
+      <text x="910" y="269" text-anchor="end" font-family="Consolas, monospace" font-size="18">+0.001629</text>
+    </g>
+    <g id="macro" font-size="19" font-weight="700">
+      <text x="26" y="324">Mean</text>
+      <path d="M453.936 318H502.492 M453.936 312v12 M502.492 312v12" stroke="#395a83" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M477.947 309l9 9-9 9-9-9z" fill="#395a83" stroke="#ffffff" stroke-width="1.8"/>
+      <text x="910" y="324" text-anchor="end" font-family="Consolas, monospace" font-size="18">+0.000133</text>
+    </g>
+  </g>
+</svg>
