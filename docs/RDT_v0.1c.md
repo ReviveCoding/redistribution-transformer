@@ -258,7 +258,7 @@ The shared linear program stores contiguous columns and compares reduced costs w
 | Primary v28 model | 100.49 | 40.26 | 363.60 | 3.02 |
 | Direct form with identical probabilities | 98.37 | 39.25 | 307.65 | 3.09 |
 | Reoptimized independent coupling | 96.01 | 38.98 | 357.74 | 3.16 |
-| Direct KL with equal margins | 97.49 | 39.12 | 328.67 | 3.11 |
+| Direct KL with equal margins | 97.49 | 39.12 | 344.20 | 3.11 |
 | General Ball | 98.08 | 40.00 | 301.94 | 3.10 |
 
 The three primary speedups were 3.023×, 3.059× and 2.982×. Mean thread CPU time fell from 302.66 µs for v19 to 99.77 µs for v28, or 3.03×. Reaching 100× from the final v19 mean requires 3.036 µs or less, another 33.1× for v28. The 2.12 µs difference from the direct formula may change on future hardware.

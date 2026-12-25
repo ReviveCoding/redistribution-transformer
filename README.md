@@ -1,10 +1,10 @@
 # Redistribution Transformer (RDT)
 
-[Quickstart](#quickstart) · [Prediction results](#stage-o-results) · [Margin bounds](#winner-and-margin-constraints) · [Redistribution](#stage-p-results) · [CPU timings](#cpu-performance) · [Release v0.1.0](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0)
+[Technical report (PDF)](docs/RDT_Technical_Report.pdf) · [LaTeX source](docs/RDT_Technical_Report.tex) · [Quickstart](#quickstart) · [Prediction results](#stage-o-results) · [Margin bounds](#winner-and-margin-constraints) · [Redistribution](#stage-p-results) · [CPU timings](#cpu-performance) · [Release v0.1.0](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0)
 
 RDT adjusts the probabilities of a four-class classifier. The Python and C++17 implementations let the correction change the predicted class, keep the winner fixed, or preserve its lead over each competitor.
 
-On [held-out groups in three tasks](#stage-o-results), the v0.1b ensemble kept every top-1 prediction and reduced mean negative log-likelihood (NLL) by 4.94% relative to temperature scaling. The ensemble used additional features and tree models. It could reduce individual margins.
+On [held-out groups in three tasks](#stage-o-results), the v0.1b ensemble kept every top-1 prediction and reduced mean negative log-likelihood (NLL) by 4.94% relative to temperature scaling with equal task weights. Giving each observation equal weight reduced the gain to 2.14%. The ensemble used additional features and tree models. It could reduce individual margins.
 
 Preserving all three margins limits how much probability a correction can assign to the true class after a mistake. On a separate set of four tasks, the resulting [lower bound on NLL](#winner-and-margin-constraints) exceeded the loss achieved by temperature scaling.
 
@@ -154,6 +154,10 @@ These measurements cover tabular classification on CPUs. They do not measure GPU
 [Timing records](results/efficiency/runtime_calls.csv) · [Benchmark protocol](docs/Runtime.md) · [C++ inference](native/all.cpp) · [Python interface](src/frozen.py)
 
 ## Technical reports
+
+[The cost of preserving a classifier’s decision](docs/RDT_Technical_Report.pdf) derives sharp log-loss bounds and proves how to reach a feasible target with the least probability mass moved. Sections 6.2 and 6.3 compare the transfer rule with scalar reconstruction and direct KL projection.
+
+Appendix C.3 reports a replay of 5,009,472 predictions from frozen models and a separate grouped bootstrap for three comparisons. The [LaTeX source](docs/RDT_Technical_Report.tex) builds with two runs of `pdflatex`. Its numerical tests use the public code. The replay also requires the [original data and fitted models](docs/Archive.md).
 
 The experiment tables identify v0.1a as v26, v0.1b as v27 and v0.1c as v28.
 

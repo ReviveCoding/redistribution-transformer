@@ -1,0 +1,1015 @@
+% Self-contained source. Run pdflatex twice with a standard TeX Live installation.
+% Figures are vector drawings. Values come from the linked, versioned results.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,charter}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx,ragged2e}
+\usepackage[letterpaper,left=1.06in,right=1.06in,top=0.97in,bottom=0.97in,headheight=22pt,headsep=12pt,footskip=33pt]{geometry}
+\usepackage{microtype,tikz,fancyhdr}
+\usepackage[colorlinks=true,linkcolor=teal,urlcolor=teal,pdfborder={0 0 0}]{hyperref}
+\definecolor{ink}{HTML}{162D43}
+\definecolor{teal}{HTML}{00685F}
+\definecolor{accent}{HTML}{A74723}
+\definecolor{muted}{HTML}{465E71}
+\definecolor{rulecolor}{HTML}{C5D4DC}
+\definecolor{paper}{HTML}{EFF5F6}
+\hypersetup{pdftitle={The cost of preserving a classifier's decision},pdfsubject={Log-loss bounds and two-step probability redistribution for four-class forecasts},pdfauthor={RDT research project},urlcolor=teal,linkcolor=teal}
+\urlstyle{same}
+\pagestyle{fancy}\fancyhf{}
+\newcommand{\running}{Four-class probability correction}
+\fancyhead[L]{\sffamily\footnotesize\bfseries\color{ink}RDT\enspace\textcolor{teal}{/}\enspace TECHNICAL REPORT}
+\fancyhead[R]{\sffamily\footnotesize\color{muted}\running}
+\fancyfoot[L]{\sffamily\footnotesize\color{muted}Redistribution Transformer\enspace / \enspace v0.1.0\enspace / \enspace \href{https://github.com/ReviveCoding/redistribution-transformer/tree/3c8e3e2523163102052e8611e52a703ac95cee67}{3c8e3e2}}
+\fancyfoot[R]{\sffamily\footnotesize\bfseries\color{ink}\thepage\enspace\textcolor{muted}{/}\enspace \pageref*{lastpage}}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rulecolor}\leaders\hrule height .55pt\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{rulecolor}\leaders\hrule height .55pt\hfill}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4.4pt}
+\setlength{\tabcolsep}{4.3pt}\renewcommand{\arraystretch}{1.19}
+\setlength{\emergencystretch}{1.2em}\raggedbottom
+\newcommand{\go}[2]{\href{https://github.com/ReviveCoding/redistribution-transformer/blob/3c8e3e2523163102052e8611e52a703ac95cee67/#1}{#2}}
+\newcommand{\av}{\go{docs/RDT_v0.1a.md}{v0.1a derivations}}
+\newcommand{\an}{\go{docs/RDT_v0.1a_Tests.md}{Stage N tests}}
+\newcommand{\bv}{\go{docs/RDT_v0.1b.md}{v0.1b study}}
+\newcommand{\cv}{\go{docs/RDT_v0.1c.md}{v0.1c study}}
+\newcommand{\oo}{\go{results/b_O.csv}{O scores}}
+\newcommand{\op}{\go{results/b_pairs.csv}{O pairs}}
+\newcommand{\pp}{\go{results/c_P.csv}{P pairs}}
+\newcommand{\pscores}{\go{results/scores.csv}{P scores}}
+\newcommand{\kicker}[1]{{\sffamily\small\bfseries\color{teal}#1\par}}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\fontsize{21}{24}\selectfont\color{ink}\raggedright #1\par}\vspace{2pt}}
+\newcommand{\sheet}[3]{\clearpage\phantomsection\renewcommand{\running}{#1}\pdfbookmark[1]{#1}{sec\thepage}\kicker{#2}\titleline{#3}}
+\newcommand{\subh}[1]{\par\vspace{5pt}{\sffamily\bfseries\fontsize{12.4}{14.4}\selectfont\color{ink}#1\par}\nopagebreak}
+\newcommand{\smalltext}[1]{{\small\color{muted}#1\par}}
+\newcommand{\head}[1]{{\sffamily\bfseries\color{ink}#1}}
+\newcommand{\sourcebar}[1]{\par\vfill{\color{rulecolor}\hrule height 0.6pt}\vspace{3pt}{\footnotesize\sffamily\color{muted}#1\par}}
+\newcommand{\hi}[1]{{\color{teal}\bfseries #1}}
+\newcommand{\eqn}[1]{\par\begingroup\setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}\setlength{\abovedisplayshortskip}{2pt}\setlength{\belowdisplayshortskip}{3pt}\[#1\]\endgroup}
+\newcommand{\pitem}[2]{\par\head{#1}\enspace #2\par}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcommand{\KL}{D_{\mathrm{KL}}}
+\begin{document}
+\color{ink}
+
+\newcommand{\done}{\hfill$\square$}
+\newcommand{\proofstart}{\textit{Proof.}\enspace}
+\newcommand{\E}{\mathbb E}
+\newcommand{\clp}{\operatorname{clip}}
+\newcommand{\unit}{\mathbf 1}
+\newcommand{\W}{\mathcal W}
+\newcommand{\M}{\mathcal M}
+\newcommand{\K}{\mathcal K}
+\newcommand{\B}{\mathcal B}
+\newcommand{\refp}[1]{\hyperref[#1]{p.\,\pageref*{#1}}}
+\newcommand{\vct}[1]{\boldsymbol{#1}}
+\newcommand{\barhead}[1]{{\small\sffamily\bfseries\color{teal}#1\par}\nopagebreak}
+\pdfbookmark[1]{Abstract and introduction}{start}
+\kicker{REDISTRIBUTION TRANSFORMER\quad / \quad RDT v0.1a--v0.1c}
+{\fontsize{28.5}{31}\selectfont\bfseries The cost of preserving a classifier's decision\par}
+{\sffamily\fontsize{14}{17}\selectfont\color{muted}Log-loss bounds and two-step probability redistribution\par}
+\vspace{4pt}
+{\color{teal}\hrule height 1.25pt}
+\subh{Abstract}
+How far can a classifier lower log loss if its original decision must stand? We derive the smallest possible loss for each label when the correction must preserve the winner, keep every winner-to-competitor odds ratio at least as high as before, or also limit the growth of those ratios. For any feasible target under the last rule, we construct a two-step transfer that moves the least possible probability mass when the overall growth limit is four.
+
+On four tasks, even a correction that knew the labels could score no lower than 1.175923 nats under the original margin constraints. Temperature scaling scored 1.045104. With only the winner fixed, a feature-based ensemble reduced mean loss from 1.089921 to 1.036079 on previously unused groups in three tasks. It kept all 32,940 decisions. The reduction was 4.94\% with equal task weights and 2.14\% with equal row weights. The ensemble used inputs unavailable to temperature scaling.
+
+A separate four-task study compared corrections under matched margins. Two-step redistribution scored 1.164349 against 1.164216 for direct KL projection. The paired 99\% interval for the difference was $[-0.000067,+0.000337]$. We found no clear loss advantage for explicit transfers. In four classes a single scalar recovers the pairwise interaction used by the transfer rule.
+
+\subh{1\quad Introduction}
+Two models select class 1, but the second assigns 0.34 to class 2 instead of 0.25. The odds of class 1 against class 2 fall from 2.00 to 1.29. If class 2 occurs, how much of the improvement survives a requirement to keep every original lead?
+
+{\small
+\begin{tabularx}{\linewidth}{@{}Yrrrrrr@{}}
+\toprule
+\head{Forecast}&\head{Class 1}&\head{Class 2}&\head{Class 3}&\head{Class 4}&\head{Odds}&\head{Loss}\\
+\midrule
+Reference &0.5000&0.2500&0.1500&0.1000&2.00&1.3863\\
+Second model &0.4400&\hi{0.3400}&0.1600&0.0600&1.29&\hi{1.0788}\\
+Strict projection &0.5222&0.2611&0.1567&0.0600&2.00&1.3428\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 1. Illustrative forecasts. Odds equal the first probability divided by the second. Loss is the negative natural log of the probability of class 2. Values are rounded after projection.}
+
+The strict correction recovers only 0.0435 of the 0.3075 nats available from the second model. Since probabilities sum to one, protecting every lead forces any nontrivial update to put more probability on the original winner, even when that winner is wrong.
+\sourcebar{RDT research project\quad / \quad December 2026\quad / \quad \href{https://github.com/ReviveCoding/redistribution-transformer}{Code and aggregate data}\quad / \quad \href{https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0}{Release v0.1.0}}
+
+\sheet{Forecast constraints}{2\quad / \quad SETUP AND RELATED WORK}{What does a fixed decision protect?}
+Let $p$ be a positive reference distribution over four classes and let $j$ be its first maximizing index. For any positive forecast $q$, write
+\eqn{m_i(q)=\log(q_j/q_i),\quad i\ne j,\qquad
+\ell(q,y)=-\log q_y,\qquad R_\pi(q)=\sum_y\pi_y\ell(q,y).}
+Here $y$ is the observed class and $\pi$ the unknown conditional distribution. We hold $j$ fixed and use natural logs. The population identity
+$R_\pi(q)=H(\pi)+\KL(\pi\Vert q)$ makes log loss a strictly proper score \cite{gneiting}. A smaller test loss need not imply a smaller calibration error in every confidence bin.
+
+\subh{2.1\quad Three feasible sets}
+For $C\ge1$ define the following subsets of the positive probability simplex.
+\begin{equation}\label{sets}
+\begin{aligned}
+ \W &=\{q:m_i(q)\ge0\ \text{for all } i\ne j\},\\
+ \M &=\{q:m_i(q)\ge m_i(p)\ \text{for all }i\ne j\},\\
+ \K_C&=\{q:0\le m_i(q)-m_i(p)\le\log C\ \text{for all }i\ne j\}.
+\end{aligned}
+\end{equation}
+The sets are convex because each inequality is linear after exponentiating and clearing denominators. They satisfy $\K_C\subseteq\M\subseteq\W$. The experiments call $\K_4$ strict. Its factor of four comes from two successive limits of two. The winner-only implementation requires a minimum log margin of $\min\{m_i(p),10^{-6}\}$ to resolve near ties. We use the weak inequality in $\W$ to obtain an optimistic lower bound. A tie may attain a bound that a unique winner can only approach.
+
+\subh{2.2\quad Relation to calibration and stacking}
+Temperature scaling maps $p_i$ to a quantity proportional to $p_i^{1/T}$ for $T>0$ \cite{guo}. It preserves the entire ranking but divides every log margin by $T$. Order-preserving neural calibration \cite{rahimi} and accuracy-preserving ensembles \cite{zhang} also constrain ranking. A constraint on the winner's ratios can allow the losing classes to exchange positions. Conversely, keeping the full ranking permits a large drop in those ratios.
+
+CORD \cite{kim} repairs a calibrated vector while retaining the conditional distribution of the remaining classes. The KL projection here may change that distribution. We analyze this difference algebraically and have no head-to-head score for CORD.
+
+The feature-based estimator combines tree models \cite{catboost} and other probability forecasts using validation log loss. It follows the principle of predictive stacking \cite{yao}, with a quadratic penalty and a single validation block. Its feature access matters whenever the baseline sees only $p$.
+\subh{2.3\quad What constitutes a gain?}
+Stage O compares complete prediction procedures with different inputs. Stage P compares corrections with the same estimators and margins. For runtime, we distinguish an implementation change from a change of prediction rule.
+\sourcebar{Terminology\quad Redistribution Transformer is the project name. This report studies its four-class output correction on tabular inputs. The experiments do not measure sequence modeling or attention throughput.}
+
+\sheet{Sharp loss bounds}{3\quad / \quad FEASIBILITY}{How much loss is unavoidable?}
+The most favorable correction for a known label gives a lower bound on the loss of every policy that must predict before seeing that label. This separates an impossible performance target from a target that the fitted policy simply failed to reach.
+
+\subh{Theorem 1\quad Sharp row-wise infima}
+Let $S=\{j,y\}$ and $A=\sum_{i\in S}p_i$, counting a correct winner once. For the regions in (\ref{sets}), the infima of $\ell(q,y)$ are
+\begin{equation}\label{floors}
+ L_{\rm win}=\unit_{\{y\ne j\}}\log 2,\qquad
+ L_{\rm margin}=\log\frac{A}{p_y},\qquad
+ L_C=\log\frac{A+(1-A)/C}{p_y}.
+\end{equation}
+The last value is attained. For a given $p$ these formulas hold for any finite number of classes.
+
+\proofstart If $y\ne j$, the inequality $q_j\ge q_y$ implies $q_y\le1/2$. Preserving the reference ratio strengthens this to $q_j\ge q_y p_j/p_y$, hence $q_y\le p_y/(p_j+p_y)$. Putting vanishing mass on all other competitors approaches either bound. If $y=j$, the winner can approach one in both regions. For $\K_C$, write $q_i=p_i u_i/\sum_k p_k u_k$ with $u_j=1$ and $u_i\in[1/C,1]$. This parametrization follows by taking $u_i=(q_i/p_i)/(q_j/p_j)$. Increasing $u_y$ when $y\ne j$ and decreasing each $u_i$ outside $S$ increases $q_y$. The choice $u_i=1$ on $S$ and $1/C$ elsewhere therefore attains the last bound. \done
+
+\subh{An exact decomposition of a strict score}
+For any $q\in\K_4$, the following identity splits loss into four nonnegative quantities.
+\eqn{\ell(q,y)=L_{\rm win}+(L_{\rm margin}-L_{\rm win})+(L_4-L_{\rm margin})+(\ell(q,y)-L_4).}
+\begin{center}
+\begin{tikzpicture}[x=11.8cm,y=1cm,font=\sffamily\small]
+\foreach \start/\stop/\fillcol/\num in {0/.368400/ink/0.36840,.368400/.710940/teal/0.34254,.710940/.850326/accent/0.13939,.850326/1.141174/muted/0.29085}{
+\fill[\fillcol] (\start,0) rectangle (\stop,.58);
+\node[text=white,font=\sffamily\bfseries\footnotesize] at ({(\start+\stop)/2},.29){\num};}
+\foreach \x/\label in {.18420/Decision,.53967/Margins,.78063/Cap,.99575/Policy gap}{\node[below] at (\x,-.05){\label};}
+\draw[ink,thin] (1.141174,.65)--++(0,.15);
+\node[above left,inner sep=1pt] at (1.141174,.83){\textbf{1.141174} observed};
+\end{tikzpicture}
+\end{center}
+\smalltext{Figure 1. Mean contributions in nats for strict v0.1b on new Stage O groups. The first three segments measure successive increases in the label-aware floor. The last is the gap from that floor to the fitted policy. Rounding affects the displayed sum.}
+
+The final 0.29085 nats include the advantage of seeing the label. A fitted policy must issue the same forecast for identical inputs even when their labels differ. It may never recover this entire gap.
+\subh{Ruling out a performance target}
+With nonnegative weights summing to one, averaging (\ref{floors}) gives a valid inequality for any predictor on those same rows. If a baseline scores below that average, no change in optimizer, model capacity or training budget can close the gap while retaining the constraint. A floor below the baseline leaves the comparison open.
+\sourcebar{Calculation\quad \oo. Use the new-group task means for \texttt{oracle\_top}, \texttt{oracle\_inf}, \texttt{oracle4} and \texttt{mix\_flow}. The first floor also equals the reference error rate multiplied by $\log 2$.}
+
+\sheet{Consequences of protection}{3.1\quad / \quad THE COST OF FIXING THE LEAD}{The winner cannot lose probability}
+\subh{Corollary 1\quad Rigidity and a fixed-mass oracle}
+Every $q\in\M$ satisfies $q_j\ge p_j$, and equality forces $q=p$. For a feasible fixed winner probability $q_j=h$ in $\K_C$ and a label $y\ne j$, the maximum possible true-class mass is
+\begin{equation}\label{fixedh}
+ q_y^{\max}=\min\left\{\frac{h p_y}{p_j},\quad 1-h-\frac{h}{C p_j}\sum_{i\notin\{j,y\}}p_i\right\}.
+\end{equation}
+\proofstart Sum $q_i\le q_jp_i/p_j$ over all classes. Equality requires equality in every term. Summing the competitor bounds and interpolating the endpoints gives $p_j\le h\le Cp_j/(1+(C-1)p_j)$. At fixed $h$, each competitor lies in $[hp_i/(Cp_j),hp_i/p_j]$. The first entry of (\ref{fixedh}) is the upper endpoint for $y$. The second subtracts the other lower endpoints from the available mass. Starting from any feasible vector, shift mass from those competitors to $y$ until one of these limits binds. \done
+
+On new Stage O groups, strict v0.1b scored 1.141174 against 1.075071 for a general Ball correction of the same estimate. Holding $h$ at the strict output and using (\ref{fixedh}) gives 1.139133 even with the labels. Competitor reallocation alone can close at most 3.09\% of this gap. The calculation leaves open what a different choice of $h$ could achieve.
+
+\subh{3.2\quad A target that no strict policy could reach}
+In Stage N, all four tasks received equal weight. We averaged (\ref{floors}) on the same reference predictions used to evaluate temperature scaling (TS).
+
+{\small\begin{tabularx}{\linewidth}{@{}Yrrrr@{}}
+\toprule
+\head{Task}&\head{Margin floor}&\head{Strict floor}&\head{TS}&\head{Strict v0.1a}\\
+\midrule
+Age&0.615204&0.878800&1.384873&1.385957\\
+Maximum temperature&0.733386&0.796425&0.877911&0.949565\\
+Call volume&2.829408&2.845455&1.121760&2.889946\\
+Case counts&0.525694&0.606919&0.795874&0.799385\\
+\midrule
+\head{Mean}&\hi{1.175923}&1.281900&\hi{1.045104}&1.506213\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 2. Observed scores and label-aware lower bounds in nats. Lower is better. Only call volume has a margin floor above its temperature scaling score.}
+
+The margin floor exceeded TS by 0.130819. This is a deterministic inequality for those rows. A supplementary grouped bootstrap gave a 99\% interval of $[0.075195,0.193292]$ for the difference. On new O groups the strict floor was 0.850326, below TS at 1.089921. The same impossibility argument therefore does not apply there.
+One task can dominate the mean even with equal weights. Call volume accounted for 95.9\% of the observed v0.1a deficit to TS. Removing it still left v0.1a behind by 0.025416 nats. On those remaining tasks the floors alone cannot explain the deficit.
+\sourcebar{Data\quad \an\quad / \quad \go{results/a_tests.csv}{N comparisons}\quad / \quad \cv. The oracle calculations were supplementary. The reference predictions, labels and evaluation weights are part of each bound.}
+
+\sheet{Estimation and projection}{4\quad / \quad METHODS}{Estimating a target under constraints}
+Each example supplies a reference $p$, a teacher forecast $t$ and encoded features. The reference is the archived v25 output. It fixes the baseline decision and the ratios to protect. The teacher supplies an estimate of the label distribution and can disagree with that decision.
+
+\subh{4.1\quad One estimate, three probability reports}
+Version 0.1b combines six forecasts $E_e$. In order, they are the teacher, a multiclass tree ensemble, a second tree ensemble fitted with the teacher's log probabilities as offsets, an ordinal predictor, a ridge residual and the uniform distribution. For 300 validation examples $V$, fit
+\begin{equation}\label{wfit}
+ \widehat w=\arg\min_{w\in\Delta_6}\left\{
+ -\frac{1}{|V|}\sum_{n\in V}\log\left(\sum_e w_e E_{ne,y_n}\right)
+ +0.025\|w-w_0\|_2^2\right\},
+\end{equation}
+where $\Delta_6$ is the simplex of six weights and $w_0=(0.5,0.1,0.1,0.1,0.2,0)$. The free output is $c=\sum_e\widehat w_e E_e$. A fixed-winner output projects $c$ onto the near-tie protected set. The strict output projects onto $\K_4$, then blends the result with $p$ using a validation-selected weight. The fixed-winner and strict rules retain $j$ under the same tie convention. For an earlier index $i<j$, the original lead is positive and remains positive. The free rule can change the winner.
+
+\subh{Theorem 2\quad Direct KL projection}
+For a positive distribution $c$, minimize $\KL(c\Vert x)=\sum_i c_i\log(c_i/x_i)$ over $\K_C$. The unique solution satisfies
+\begin{equation}\label{clip}
+ x_j=\lambda p_j,\qquad x_i=\clp(c_i,\lambda p_i/C,\lambda p_i),\quad i\ne j,\qquad
+ \sum_i x_i=1.
+\end{equation}
+For the winner-only rule set $b_i=\min\{m_i(p),10^{-6}\}$. Then $x_i=\min\{c_i,e^{-b_i}x_j\}$ for $i\ne j$, with $x_j$ determined by the sum. This direction of the KL divergence minimizes expected log loss under $c$. Appendix A.1 proves both expressions and the following risk bound.
+
+For any convex feasible region, its positive KL projection $x$ and any positive feasible comparator $r$,
+\begin{equation}\label{risk}
+ R_\pi(x)-R_\pi(r)\le \KL(\pi\Vert c).
+\end{equation}
+The bound compares $x$ with the best feasible forecast. If $\pi$ violates a margin constraint, even $c=\pi$ incurs a cost relative to unconstrained prediction.
+
+\subh{4.2\quad A conservative target for v0.1a}
+Version 0.1a uses a residual estimate $a$ and $b=(1-\rho)a+\rho t$. It maximizes the smaller expected log gain under $a$ and $b$ before blending. The pre-blend optimization gap is below $1.66\times10^{-7}$ nats in exact arithmetic under the solver in Appendix A.2. This bound concerns two estimates and their mixtures. It gives no unconditional test-loss guarantee.
+\sourcebar{Methods\quad \go{common/experts.py}{Expert fitting}\quad / \quad \go{common/math_ops.py}{Projection and minimax solver}\quad / \quad \go{src/a.py}{v0.1a}\quad / \quad \go{src/b.py}{v0.1b}. Implementation details and numerical safeguards appear in Appendix C.}
+
+\sheet{Transfer algorithm}{4.3\quad / \quad METHODS}{Moving probability in two steps}
+\subh{Theorem 3\quad Minimum movement for a prescribed target}
+For $q\in\K_4$ put $\lambda=q_j/p_j$ and $z=p+2(q-p)/(2+\lambda)$. Moving first to $z$ and then to $q$ multiplies each winner ratio by a factor in $[1,2]$ per step. Every donor retains at least half its current mass. The minimum total mass sent is $\frac12\|q-p\|_1$.
+
+\proofstart Write $r_i=q_i/p_i\in[\lambda/4,\lambda]$. The two ratio factors are $3\lambda/(\lambda+2r_i)$ and $(\lambda+2r_i)/(3r_i)$, both in $[1,2]$. The winner's probability never falls, so every competitor retains at least half. For a step $u\to v$ let $d=(u-v)_+$ and $e=(v-u)_+$. Send $d_i e_k/\sum_l d_l$ from $i$ to $k$, or zero if the denominator vanishes. This realizes both marginals. Along a segment, donors and recipients never switch roles. The resulting sum equals the endpoint deficits, a lower bound for any plan. \done
+
+This optimality concerns unweighted mass for a given endpoint. Version 0.1c chooses its endpoint adaptively, so its actual path need not minimize movement to that endpoint.
+
+\subh{4.4\quad Adaptive redistribution in v0.1c}
+Set $c=\sum_e w_e E_e$ with $w$ uniform over the first five experts or halfway from that vector to $\widehat w$. For each nonempty subset $S$ of the three competitors, write $U=u(S)$ and $V=c(S)$ at the current forecast $u$. A fractional debit $d$ on $S$ gives
+\begin{equation}\label{proposal}
+ x_i^S(d)=u_i\,\frac{1-d\unit_{\{i\in S\}}}{1-dU},\qquad
+ G_S(d)=-\log(1-dU)+V\log(1-d).
+\end{equation}
+Here $G_S$ is the expected reduction in log loss under $c$. Its derivative has the sign of $U-V-dU(1-V)$. Thus $d_S=\clp((U-V)/(U(1-V)),0,d_{\max})$. With $\omega_S=[G_S(d_S)]_+^k$ the next forecast is
+\eqn{u'=(1-\beta)u+\beta\frac{0.001^k u+\sum_S\omega_S x^S(d_S)}{0.001^k+\sum_S\omega_S}.}
+
+Starting at $p$, pair debits and credits in class order. Reweight the experts by their support for these transfers to obtain $h$ (Section 6.2). For the second move, exclude first-step recipients from every debit subset and use $V=\max\{c(S),h(S)\}$. This is the less favorable mass because $\log(1-d)\le0$.
+
+With $d_{\max}\le1/2$, each step satisfies its ratio bound, and no first-step recipient can lose mass at step two. Concavity of the logarithm preserves nonnegative estimated gain under $c$ through both mixtures. Appendix A.3 specifies the limits of this result.
+\subh{Direct controls}
+Direct KL projects a target chosen before any transfer. Independent coupling retains donor and recipient totals but removes their association. Scalar reconstruction keeps that association without forming a matrix.
+\sourcebar{Algorithm\quad \go{src/c.py}{Proposal, coupling and feedback code}\quad / \quad \cv. The reference construction proves reachability. The learned subset rule searches only part of the reachable set.}
+
+\sheet{Study design}{5\quad / \quad EVALUATION}{Samples, estimators and uncertainty}
+Stages N and O draw on the same four sources. Stage P uses four other sources from earlier experiments. None of the three stages tests generalization to an unfamiliar data source.
+
+\subh{5.1\quad Samples and model selection}
+{\small\begin{tabularx}{\linewidth}{@{}lrrrY@{}}
+\toprule
+\head{Sample}&\head{Rows}&\head{Groups}&\head{Predictions}&\head{Primary use here}\\
+\midrule
+N&12,288&5,538&110,592&Compare attainable scores with standard calibration.\\
+O, new groups&3,660&2,841&32,940&Measure the ensemble gain when the winner stays fixed.\\
+P&12,288&10,248&110,592&Test direct alternatives to explicit transfers.\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 3. Three base seeds crossed with three downstream seeds produce nine predictions per row. Group definitions and exclusions appear in Appendix B.}
+
+The downstream procedure uses 300 fitting rows and 300 validation rows per training block. Tree models are then refit on all 600. The ridge residual retains its initial 300. The mixture and the policy use the same validation rows, so errors in the two selections can be correlated. Prediction does not use evaluation labels.
+
+For v0.1c the selection criterion is mean validation loss plus 0.4 times the estimated standard error of the paired loss differences from $p$. Its 96 grid entries yield 73 candidates after retaining only one zero-blend entry. The matched direct controls share estimator inputs and a validation search budget. They can spend different amounts of CPU time. Earlier versions retain their own selection procedures.
+
+\subh{5.2\quad Estimand and uncertainty}
+For candidate $A$ and comparator $B$, define the difference in mean negative log-likelihood (NLL) by
+\begin{equation}\label{estimand}
+\Delta=\frac1T\sum_{t=1}^T\frac1{n_t}\sum_{r=1}^{n_t}\frac19\sum_{s=1}^9
+ \log\frac{q^{B}_{trs,y_{tr}}}{q^{A}_{trs,y_{tr}}}.
+\end{equation}
+Each task has equal weight. Negative $\Delta$ favors $A$. Relative NLL reduction is $-\Delta/\overline L_B$. Accuracy and the sum of four squared probability errors (Brier score) are secondary.
+
+The paired bootstrap resamples groups within tasks, carrying all observations and seeds of each selected group together. The archived 99\% intervals use the 0.5th and 99.5th percentiles of 10,000 draws for N and O and 20,000 for P. They condition on the tasks and trained models. They exclude refitting uncertainty and give no simultaneous coverage for exploratory contrasts.
+\sourcebar{Protocols\quad \an\quad / \quad \bv\quad / \quad \cv. The project recorded internal protocols before scoring. There was no external preregistration. The oracle analyses and additional weightings are supplementary.}
+
+\sheet{Winner preservation}{6\quad / \quad RESULTS}{A lower log loss with every decision intact}
+\subh{6.1\quad Stage O}
+The winner-preserving ensemble reduced NLL by \hi{4.94\%} relative to temperature scaling, a difference of $-0.053842$ nats with paired 99\% interval $[-0.081614,-0.031331]$. It preserved all 32,940 reference decisions. At least one original margin shrank in 31,783 of them.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\head{Forecast}&\head{NLL}&\head{Accuracy}&\head{Brier}\\
+\midrule
+Temperature scaling&1.089921&46.85\%&0.60896\\
+Earlier general Ball&1.078138&46.85\%&0.60196\\
+Earlier residual, winner fixed&1.048779&46.85\%&0.59217\\
+\hi{v0.1b, winner fixed}&\hi{1.036079}&46.85\%&0.58466\\
+v0.1b, strict&1.141174&46.85\%&0.62720\\
+\midrule
+Earlier residual, free decision&1.043967&48.49\%&0.58961\\
+v0.1b, free decision&1.028640&50.25\%&0.57963\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 4. Equal task weights on the three Stage O tasks with new groups. The Brier score sums squared errors across classes. Prediction changes were checked directly, independently of rounded accuracy.}
+
+\begin{center}
+\begin{tikzpicture}[x=54cm,y=.61cm,font=\sffamily\small]
+\foreach \y/\task/\gain/\amount/\counts in {2/Age/.004771/0.004771/{2,640},1/Temperature/.133744/0.133744/19,0/Case counts/.023010/0.023010/182}{
+\node[anchor=east] at (-.003,\y){\task};
+\fill[teal] (0,\y-.20) rectangle (\gain,\y+.20);
+\node[anchor=west] at (.145,\y){\amount};
+\node[anchor=east] at (.208,\y){\counts};}
+\draw[rulecolor] (0,-.45)--(0,2.45);
+\node[anchor=west,font=\sffamily\footnotesize\bfseries] at (0,2.94){Reduction in NLL versus temperature scaling};
+\node[anchor=east,font=\sffamily\footnotesize\bfseries] at (.208,2.94){Groups};
+\end{tikzpicture}
+\end{center}
+\smalltext{Figure 2. Absolute reduction in nats, relative to temperature scaling. The maximum-temperature task contributes 82.8\% of the sum of the three reductions. Its 570 rows represent 19 months.}
+
+The primary estimate gives the 570 temperature rows as much weight as the 2,640 age rows. In a supplementary calculation giving every row equal weight, mean NLL fell from 1.266437 to 1.239338, a \hi{2.14\%} reduction. Under this weighting, age accounts for 72.1\% of the sample.
+
+Against the earlier winner-preserving residual, the reduction was 1.21\%. Removing the winner constraint from the same mixture reduced NLL by a further 0.007439. The free ensemble also improved on the earlier free residual by 1.47\% in NLL and 1.76 percentage points in accuracy. Appendix B gives the paired comparisons.
+
+Temperature scaling had access only to reference probabilities. The ensemble used features and additional tree fits. It could also move beyond the earlier Ball radius. The 4.94\% result measures the complete prediction procedure.
+\sourcebar{Data\quad \oo\quad / \quad \op\quad / \quad \bv. The winner-preserving estimate is \texttt{mix\_top}. The strict and free estimates are \texttt{mix\_flow} and \texttt{mix}. All use the same fitted mixture.}
+
+\sheet{Testing the mechanism}{6.2\quad / \quad RESULTS}{Which part of the transfer affects prediction?}
+The first move in v0.1c takes $p$ to $z$. Set $D_i=(p_i-z_i)_+$, $B_k=(z_k-p_k)_+$ and $M=\sum_i D_i=\sum_k B_k$. If $M>0$, let $a=D/M$ and $b=B/M$ on their positive supports. Partition the unit interval in class order, once by $a$ and once by $b$. Define $F_{ik}$ as the length of the overlap of the corresponding intervals. The actual mass on an edge is $M F_{ik}$.
+
+For expert $e$, define $r_{ei}=(E_{ei}-p_i)/(E_{ei}+p_i)$, $L_{ei}=[-r_{ei}]_+$ and $R_{ei}=[r_{ei}]_+$. The first move updates the expert weights by
+\begin{equation}\label{msg}
+ s_e=\frac{M}{M+0.005}\,L_e^\top F R_e,\qquad
+ w'_e=\frac{w_e\exp(\eta s_e)}{\sum_f w_f\exp(\eta s_f)},\qquad h=\sum_e w'_e E_e .
+\end{equation}
+For $M=0$ set every $s_e=0$. The relative odds of two active experts change by $\exp(\eta(s_e-s_f))$. An edge contributes to $s_e$ only if the expert favors both the debit and the credit.
+
+\subh{Theorem 4\quad One scalar suffices in four classes}
+For fixed positive donor and recipient totals on disjoint supports, the coupling has at most one degree of freedom. In the two-by-two case, dropping the expert index, the ordered coupling satisfies
+\begin{equation}\label{scalar}
+ L^\top F R=(a^\top L)(b^\top R)+
+ [\min(a_1,b_1)-a_1 b_1](L_1-L_2)(R_1-R_2).
+\end{equation}
+Here indices refer to positions within each ordered support.
+
+\proofstart With $r$ donors and $s$ recipients, the row and column totals determine the last row and column from the other $(r-1)(s-1)$ entries. Since $r+s\le4$, only $r=s=2$ leaves a free entry. The overlap of the first intervals is $\min(a_1,b_1)$. Subtracting $ab^\top$ leaves a matrix with zero row and column sums, hence a scalar times $(1,-1)^\top(1,-1)$. Expanding the bilinear form proves (\ref{scalar}). A single donor or recipient gives $F=ab^\top$. \done
+
+\subh{Intervention versus reconstruction}
+The scalar implementation retains both terms in (\ref{scalar}). It reproduced Stage P probabilities to within $5.56\times10^{-17}$. The independent coupling retains only the first term. It changed expert messages in 17,432 cases. At fixed parameters, the final probabilities changed by more than $10^{-10}$ in just 2,233 of 110,592 cases (2.02\%). The second step can discard a difference in expert scores when the original estimate still sets the larger subset mass.
+
+The matrix records each transfer. The scalar formula gives the same expert weights from the two marginals and the ordering of the classes.
+\subh{When pairings cannot affect the forecast}
+The interaction term vanishes if either pair of evidence values is equal. In that case coupling cannot change that expert's message. Even when messages differ, the updated mixture can be unchanged if every active expert receives the same additive shift in log weight. The normalization in (\ref{msg}) cancels that shift.
+\sourcebar{Evidence\quad \go{src/c.py}{Feedback and direct reconstruction}\quad / \quad \cv\quad / \quad \pp. The four-class restriction and disjoint support are essential to the one-scalar statement.}
+
+\sheet{Matched comparisons}{6.3\quad / \quad RESULTS}{Redistribution against direct alternatives}
+On Stage P, v0.1c preserved all winners and reference margins to within $10^{-8}$ nats. Its NLL of 1.164349 was \hi{0.000251 lower} than strict v0.1b (paired 99\% interval $[-0.000479,-0.000013]$). Three tasks favored the update. Removing survey reversed the mean difference to $+0.000113$. The gain over this predecessor depends on the task mix.
+
+\subh{The matched-margin comparison}
+Direct KL used the same estimators, strict margins and validation search budget. It scored 1.164216. The 99\% interval for the difference of $+0.000133$ was $[-0.000067,+0.000337]$. The interval permits small effects in either direction. Formal equivalence would require a prespecified tolerance.
+
+\begin{center}
+\begin{tikzpicture}[x=2.04cm,y=.66cm,font=\sffamily\small]
+\foreach \tick in {-2,-1,0,1,2}{
+\draw[rulecolor] (\tick,-.48)--(\tick,4.50);
+\node[below] at (\tick,-.5){$\tick$};}
+\draw[ink,thick] (0,-.48)--(0,4.5);
+\fill[paper] (-2,-.4) rectangle (2.3,.4);
+\draw[ink,thick] (0,-.4)--(0,.4);
+\foreach \y/\task/\a/\b/\c/\col/\val in {
+4/Exam/-1.548714/-.572172/-1.066956/teal/{-1.067},
+3/Family/-.447431/.136195/-.152471/muted/{-0.152},
+2/Survey/-.171622/.419461/.121835/muted/{+0.122},
+1/Television/1.138516/2.120201/1.629159/accent/{+1.629},
+0/Mean/-.067202/.337436/.132891/ink/{+0.133}}{
+\node[anchor=east] at (-2.1,\y){\task};
+\draw[\col,line width=1.4pt] (\a,\y)--(\b,\y);
+\draw[\col] (\a,\y-.12)--(\a,\y+.12) (\b,\y-.12)--(\b,\y+.12);
+\fill[\col] (\c,\y) circle (2.8pt);
+\node[anchor=east] at (3.15,\y){$\val$};}
+\node[text=teal] at (-1.13,5.08){Lower loss for v0.1c};
+\node[text=accent] at (1.20,5.08){Lower loss for direct KL};
+\end{tikzpicture}
+\end{center}
+\smalltext{Figure 3. NLL of v0.1c minus matched direct KL in thousandths of a nat. Horizontal bars give individual paired 99\% intervals. The mean gives each task equal weight. Exam and television favor different policies.}
+\subh{Comparison under weaker constraints}
+{\small\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\head{Comparator}&\head{NLL}&\head{Difference}&\head{v0.1c wins / 9}\\
+\midrule
+Strict v0.1b&1.164600&$-0.000251$&5\\
+Direct KL, strict&1.164216&$+0.000133$&3\\
+General Ball&1.145349&$+0.019000$&0\\
+Direct correction, winner fixed&1.146940&$+0.017409$&0\\
+Direct correction, free&1.140939&$+0.023410$&0\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 5. Differences subtract the comparator from v0.1c. Wins count seed combinations with lower task-averaged NLL. The last three rows allow at least some reference margins to shrink.}
+
+Both general Ball and v0.1c had 45.27\% accuracy. Ball reduced at least one margin in 84.39\% of outputs. Relative to Ball, originally correct rows contributed $-0.026183$ nats and errors contributed $+0.045183$, for a net $+0.019000$. Both contributions use all rows as the denominator. They locate the gap without assigning causality to a single constraint.
+\sourcebar{Data\quad \pp\quad / \quad \pscores\quad / \quad \cv. In the result files, \texttt{rich\_joint} denotes reoptimized direct KL. The separate \texttt{direct} control implements the scalar identity in (\ref{scalar}).}
+
+\sheet{Computation}{7\quad / \quad CPU PERFORMANCE}{Two timing boundaries}
+The 4.53-fold speedup measures a change to the correction routine with model weights in memory. The 3.02-fold speedup compares two prediction procedures starting from an encoded row. These measurements overlap and use different baselines.
+
+\subh{7.1\quad Correction with resident weights}
+The Python entry point \texttt{Frozen.evaluate} validates and converts its inputs, calls the C++17 backend and returns six raw output blocks over three downstream seeds. Each of nine trials ran both versions in alternating order on one logical CPU of an AMD EPYC 9V74. The data came from 24 historical tasks. Each trial covered 3,072 individual calls and 73,728 rows in batches.
+
+{\small\begin{tabularx}{\linewidth}{@{}Yrrrr@{}}
+\toprule
+\head{Unit timed}&\head{Previous}&\head{Updated}&\head{Ratio}&\head{Faster trials}\\
+\midrule
+Single row&92.323&\hi{20.386}&\hi{4.53$\times$}&9/9\\
+One row within a batch&4.636&4.157&1.12$\times$&8/9\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 6. Median of nine run means in microseconds per row. The ratio divides the two medians. File access, initial preparation, upstream inference and cumulative post-processing are excluded.}
+
+\subh{7.2\quad Encoded input to four probabilities}
+The timing study used 48 models from H, I, J and L with downstream seed 201, separate from the Stage P evaluation. Each method processed the same 1,256 requests in three rounds. The common C++ front end included attention, tree and support-vector computations, candidate and prior optimization and fallbacks. The v19 correction used Python and NumPy. C++ coverage differed downstream.
+
+{\small\begin{tabularx}{\linewidth}{@{}Yrrrr@{}}
+\toprule
+\head{Procedure}&\head{Mean}&\head{Median}&\head{95th percentile}&\head{v19 / mean}\\
+\midrule
+Historical v19&303.63&63.60&751.39&1.00$\times$\\
+v0.1c&\hi{100.49}&40.26&363.60&\hi{3.02$\times$}\\
+Scalar reconstruction&98.37&39.25&307.65&3.09$\times$\\
+Independent coupling&96.01&38.98&357.74&3.16$\times$\\
+Direct KL&97.49&39.12&344.20&3.11$\times$\\
+General Ball&98.08&40.00&301.94&3.10$\times$\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table 7. Wall time in microseconds, weighted by model and branch. Each method has 3,768 measurements. For direct KL, the pooled \go{results/c_timing.csv}{timing table} gives 344.196 microseconds at the 95th percentile. The original \cv{} at revision 3c8e3e2 lists 328.67. We use the pooled value here.}
+
+The three v0.1c speed ratios against v19 were 3.023, 3.059 and 2.982. On average v0.1c took 2.5\% longer than Ball and 3.1\% longer than direct KL. The results cover CPU inference from resident data. They exclude raw feature encoding, network traffic and GPU execution.
+\sourcebar{Records\quad \go{results/efficiency/runtime_calls.csv}{Call timings}\quad / \quad \go{results/c_timing.csv}{Encoded requests}\quad / \quad \go{docs/Runtime.md}{Runtime protocol}. The archived optimization replay matched 5,009,472 probability vectors byte for byte on each of the refit and frozen paths.}
+
+\sheet{Discussion}{8\quad / \quad DISCUSSION}{What should a classifier preserve?}
+\subh{8.1\quad A decision, a minimum lead, or the full margin}
+If the deployed action must stay unchanged, the fixed-winner ensemble has the strongest evidence among the three released policies on new O groups. It reduced log loss across all three tasks relative to temperature scaling, with a gain concentrated in maximum temperature. If the action may change, the free mixture gave lower mean log loss and higher accuracy on those groups.
+
+A minimum lead is a separate requirement. If coordinatewise perturbations of the reported logits have magnitude at most $\rho$, any log margin can fall by at most $2\rho$. Thus a policy enforcing $m_i(q)\ge\min\{m_i(p),\delta\}$ protects the winner whenever
+\eqn{2\rho<\min\{\delta,\min_{i\ne j}m_i(p)\}.}
+A floor of 0.125 cost 0.002430 nats relative to the default winner rule on O. For inputs already above that floor it tolerates logit perturbations smaller than 0.0625 per coordinate. This is a statement about reported logits. It gives no radius in the original feature space.
+
+\subh{8.2\quad Why general Ball remains a strong control}
+Let $d_i=\log(q_i/p_i)$ and $\bar d$ be the four-component mean. General Ball keeps $j$ on top and limits $\|d-\bar d\unit\|_2$ to $\log4$. Under strict protection the range of $d$ is at most $\log4$. With $a$ the midpoint of that range,
+\eqn{\sum_i(d_i-\bar d)^2\le\sum_i(d_i-a)^2\le4(\log4/2)^2.}
+Every strict forecast therefore belongs to the Ball region. The reverse implication fails. For $p=(0.7,0.1,0.1,0.1)$, the vector $(0.55,0.15,0.15,0.15)$ lies inside Ball yet reduces all three original margins.
+
+If a Ball policy class can express each strict policy using the same information, its best possible risk cannot exceed the best strict risk. Region inclusion alone does not order finite fitted procedures. In particular, a constraint may help estimation in small samples.
+
+\subh{8.3\quad Conclusion}
+Preserving the winner can coexist with a substantial improvement in the probability forecast. Preserving every original ratio can make the same target mathematically impossible. When a transfer trace is required, the construction in Theorem 3 moves the least mass for its prescribed target. When only the output probabilities matter, the scalar calculation recovers the pair interaction exactly. On the tested tasks, the cost of protecting a wrong decision was large enough to outweigh the gains on correct ones against Ball.
+\sourcebar{Limits\quad Four ordered classes, previously used sources and fixed trained models. Transfer to new domains remains untested. A test of sequence modeling would require token-level outcomes and direct controls matched for compute and memory.}
+
+\sheet{References}{REFERENCES}{Sources and experimental record}
+\renewcommand{\refname}{}
+\makeatletter
+\begingroup
+\renewcommand{\section}[2]{}
+\small
+\begin{thebibliography}{10}
+\setlength\itemsep{6pt}
+\bibitem{gneiting} T. Gneiting and A. E. Raftery (2007).
+\href{https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf}{Strictly proper scoring rules, prediction, and estimation}.
+\textit{Journal of the American Statistical Association}, 102(477), 359--378.
+\bibitem{guo} C. Guo, G. Pleiss, Y. Sun and K. Q. Weinberger (2017).
+\href{https://proceedings.mlr.press/v70/guo17a.html}{On calibration of modern neural networks}.
+\textit{International Conference on Machine Learning}, PMLR 70, 1321--1330.
+\bibitem{rahimi} A. Rahimi, A. Shaban, C.-A. Cheng, R. Hartley and B. Boots (2020).
+\href{https://proceedings.neurips.cc/paper/2020/hash/9bc99c590be3511b8d53741684ef574c-Abstract.html}{Intra order-preserving functions for calibration of multi-class neural networks}.
+\textit{Advances in Neural Information Processing Systems}, 33.
+\bibitem{zhang} J. Zhang, B. Kailkhura and T. Y.-J. Han (2020).
+\href{https://proceedings.mlr.press/v119/zhang20k.html}{Mix-n-Match: Ensemble and compositional methods for uncertainty calibration in deep learning}.
+\textit{International Conference on Machine Learning}, PMLR 119, 11117--11128.
+\bibitem{kim} D. Kim, H. Chung and I. Jang (2026).
+\href{https://arxiv.org/abs/2609.01072}{Let confidence change, not the prediction: Prediction-preserving repair for post-hoc calibration}.
+Preprint, arXiv:2609.01072.
+\bibitem{catboost} L. Prokhorenkova, G. Gusev, A. Vorobev, A. V. Dorogush and A. Gulin (2018).
+\href{https://proceedings.neurips.cc/paper/2018/hash/14491b756b3a51daac41c24863285549-Abstract.html}{CatBoost: Unbiased boosting with categorical features}.
+\textit{Advances in Neural Information Processing Systems}, 31.
+\bibitem{yao} Y. Yao, A. Vehtari, D. Simpson and A. Gelman (2018).
+\href{https://doi.org/10.1214/17-BA1091}{Using stacking to average Bayesian predictive distributions (with discussion)}.
+\textit{Bayesian Analysis}, 13(3).
+\bibitem{sion} M. Sion (1958).
+\href{https://msp.org/pjm/1958/8-1/pjm-v8-n1-p14-s.pdf}{On general minimax theorems}.
+\textit{Pacific Journal of Mathematics}, 8(1), 171--176.
+\bibitem{kull} M. Kull, M. Perello Nieto, M. K\"angsepp, T. Silva Filho, H. Song and P. Flach (2019).
+\href{https://proceedings.neurips.cc/paper/2019/hash/8ca01ea920679a0fe3728441494041b9-Abstract.html}{Beyond temperature scaling: Obtaining well-calibrated multi-class probabilities with Dirichlet calibration}.
+\textit{Advances in Neural Information Processing Systems}, 32.
+\end{thebibliography}
+\endgroup
+\makeatother
+\subh{Primary data and code}
+The predictive estimates in this report come from the
+\href{https://github.com/ReviveCoding/redistribution-transformer/tree/3c8e3e2523163102052e8611e52a703ac95cee67}{RDT project archive, revision 3c8e3e2}.
+The linked studies contain the original task definitions, internal comparison criteria, historical checks and implementation notes. We recomputed the task contributions and row-weighted scores from the released tables. The main text uses the archived intervals. Appendix C.3 reports a separate replay and bootstrap using the original evaluation blocks.
+\subh{Reading the archive}
+The \av{} cover the two-estimate objective. The \an{} document the calibration controls. The \bv{} gives the group restrictions, mixture weights and margin sensitivity. The \cv{} defines the matched direct alternatives and the timing cohort. The release labels v0.1a, v0.1b and v0.1c correspond to the study identifiers v26, v27 and v28.
+\sourcebar{Appendices\quad \hyperref[proofproj]{A. Mathematical details}\quad / \quad \hyperref[dataN]{B. Data and additional comparisons}\quad / \quad \hyperref[impl]{C. Implementation and reproduction}.}
+
+\sheet{Proof of Theorem 2}{APPENDIX A.1\quad / \quad PROJECTION}{A single normalizer solves the KL problem}
+\label{proofproj}
+Let $\ell_i\le u_i$ be nonnegative finite bounds with $u_i>0$ and $\ell_j=u_j=p_j>0$. Consider forecasts satisfying $\lambda\ell_i\le x_i\le\lambda u_i$ with $\lambda=x_j/p_j$. These are linear inequalities in $x$. Strict protection takes $\ell_i=p_i/C$ and $u_i=p_i$ for $i\ne j$. Winner protection takes $\ell_i=0$ and $u_i=p_j e^{-b_i}$ for competitors. Assume $c_i>0$ and $\sum_i c_i=1$.
+
+\subh{Existence, optimality and uniqueness}
+With $\clp(v,l,u)=\min\{u,\max\{v,l\}\}$, the sum $f(\lambda)=\sum_i\clp(c_i,\lambda\ell_i,\lambda u_i)$ is continuous, piecewise linear and strictly increasing on $[0,\infty)$ because the winner term has slope $p_j$. It starts at zero and diverges. The equation $f(\lambda)=1$ has a unique root. In the strict case $f(1)\le1\le f(C)$, so the root lies in $[1,C]$. Let $x$ be the vector from this root.
+
+For a feasible comparator $r$ with scale $\mu=r_j/p_j$, a component with $c_i>x_i$ is at its upper bound. Then $r_i/x_i\le\mu/\lambda$. A component with $c_i<x_i$ is at its lower bound, giving the reverse inequality. Multiplying by $c_i-x_i$ and summing gives
+\begin{equation}\label{vi}
+ \sum_i c_i\frac{r_i}{x_i}-1
+ =\sum_i(c_i-x_i)\frac{r_i}{x_i}
+ \le\frac{\mu}{\lambda}\sum_i(c_i-x_i)=0 .
+\end{equation}
+This is the first-order condition for minimizing $-\sum_i c_i\log x_i$ over the feasible set. Strict convexity on the positive simplex gives uniqueness. If zero is allowed at a boundary, a zero coordinate has infinite loss for positive $c$, so it cannot improve the solution. This proves (\ref{clip}) and the winner-only formula.
+
+\subh{Excess risk and blending}
+For a KL minimizer on any convex region, taking the derivative along the segment to $r$ gives (\ref{vi}) directly. With $I=\{i:\pi_i>0\}$, Jensen's inequality gives
+\begin{align*}
+ R_\pi(x)-R_\pi(r)-\KL(\pi\Vert c)
+ &=\sum_{i\in I}\pi_i\log\frac{c_i r_i}{\pi_i x_i}\\
+ &\le\log\left(\sum_{i\in I}\frac{c_i r_i}{x_i}\right)\le0 .
+\end{align*}
+This proves (\ref{risk}). If the reference lies in the region and $0\le\beta\le1$, convexity of negative log loss gives
+\eqn{R_\pi((1-\beta)p+\beta x)-R_\pi(p)\le\beta\,\KL(\pi\Vert c).}
+The right side can be positive. Projection controls the size of the possible loss increase under estimation error. It cannot guarantee a gain on an individual example. \done
+\sourcebar{Numerical implementation\quad \go{common/math_ops.py}{\texttt{joint} and \texttt{top}}. The strict solver updates the active bounds and, if needed, locates the root between sorted breakpoints.}
+
+\sheet{Minimax proof}{APPENDIX A.2\quad / \quad THE v0.1a SOLVER}{A certified gap for two estimates}
+Let $s_j=0$ and $s_i\in[0,\log4]$ otherwise. Write $x_i(s)=p_i e^{-s_i}/Z(s)$ where $Z(s)=\sum_i p_i e^{-s_i}$. The gain under distribution $c$ is
+\eqn{G_c(s)=c^\top\log(x(s)/p)=-c^\top s-\log Z(s).}
+It is concave in $s$ by convexity of log-sum-exp and affine in $c$. Let $c_t=(1-t)a+tb$ for positive estimates $a,b$. The box and $[0,1]$ are compact and convex. Continuity and Sion's minimax theorem \cite{sion} give
+\begin{equation}\label{dual}
+ V=\max_s\min\{G_a(s),G_b(s)\}=\min_{0\le t\le1}F(t),
+ \qquad F(t)=\max_s G_{c_t}(s).
+\end{equation}
+The inner maximizer is the projection of Appendix A.1 because $G_{c_t}$ differs from $-\KL(c_t\Vert x)$ by a constant. The supremum of affine functions is convex. The active line at $t$ has slope $g_t=(b-a)^\top\log(x_t/p)$, where $x_t=x(s_t)$ is optimal. If $g_0\ge0$ or $g_1\le0$, the corresponding endpoint solves the problem and its worst gain equals $V$.
+
+\subh{Interior optimum}
+After 22 bisections, retain $[l,u]$ with $g_l\le0\le g_u$ and $u-l\le2^{-22}$. A zero slope solves the problem. For $g_l<0<g_u$ let $\alpha=-g_l/(g_u-g_l)$, $t=(1-\alpha)l+\alpha u$ and $\bar s=(1-\alpha)s_l+\alpha s_u$. Normalization cancels in the slope because $\sum_i(b_i-a_i)=0$. Hence $G_b(\bar s)-G_a(\bar s)=0$. Concavity at fixed $c_t$ gives
+\begin{align*}
+ \min\{G_a(\bar s),G_b(\bar s)\}
+ &=G_{c_t}(\bar s)\\
+ &\ge(1-\alpha)[F(l)+(t-l)g_l]+\alpha[F(u)+(t-u)g_u]\\
+ &\ge V-(u-l)\frac{(-g_l)g_u}{g_u-g_l}.
+\end{align*}
+Each slope compares two averages of a vector with range at most $\log4$. Thus $|g_t|\le\log4$. The fraction is at most $(\log4)/2$, giving an absolute gap of at most $(\log4)/2^{23}$. Returning $p$ when the worst gain is at most $10^{-12}$ adds at most $10^{-12}$ to that bound. An endpoint accepted within slope tolerance $10^{-14}$ loses at most that amount by the supporting-line bound on an interval of length one. These bounds assume exact arithmetic. If the code floors $g_u-g_l$ at $10^{-300}$, both endpoint slopes already have magnitude below $10^{-300}$, so either endpoint loses at most that amount. Concavity of the worst gain gives the same bound for any interpolation in $s$. \done
+
+\subh{Outside the estimated segment}
+For any $c_t$, the range bound also gives $G_\pi(s)\ge G_{c_t}(s)-\log4\,\|\pi-c_t\|_1/2$. To see this, subtract the midpoint of the log-ratio range before applying the triangle inequality. Taking the nearest mixture yields
+\eqn{G_\pi(s)\ge \min\{G_a(s),G_b(s)\}-\log4\min_{0\le t\le1}\|\pi-c_t\|_1/2.}
+The distance term is unknown at inference time. For the validation blend $q_\beta=(1-\beta)p+\beta x(s)$, log concavity gives $\pi^\top\log(q_\beta/p)\ge\beta G_\pi(s)$.
+\sourcebar{Scope\quad \av. The bound applies to target selection before the validation blend. Neither the ensemble in v0.1b nor the adaptive policy in v0.1c solves (\ref{dual}).}
+
+\sheet{Reachability and feedback}{APPENDIX A.3\quad / \quad TRANSFERS}{Step limits, mass and estimated gain}
+\subh{A general step count}
+Theorem 3 extends to an arbitrary number of steps. Suppose every step must multiply each winner ratio by a factor in $[1,b]$, where $b>1$, and each donor must keep at least $1/b$ of its current mass. Assume arbitrary transfers between classes are allowed. For $q\in\M$, set
+\eqn{\lambda=q_j/p_j,\quad r_i=q_i/p_i,\quad C_*=\max_i\lambda/r_i.}
+The minimum number of steps is $n=\lceil\log C_*/\log b\rceil$. A path with that count also attains total movement $\|q-p\|_1/2$.
+
+\proofstart Multiplication of per-step bounds proves necessity. If $C_*=1$, then $q=p$ and zero steps suffice. Otherwise take the segment $x(t)=p+t(q-p)$ and write the cumulative factor for competitor $i$ as
+\eqn{H_i(t)=\frac{1+t(\lambda-1)}{1+t(r_i-1)}.}
+It is nondecreasing in $t$ because $r_i\le\lambda$. The largest factor $H_*(t)$ occurs at the smallest multiplier $r_*$. It increases strictly from 1 to $C_*$. For $k=0,\ldots,n$ choose $H_*(t_k)=h_k=C_*^{k/n}$. Inverting this ratio gives the explicit schedule
+\eqn{t_k=\frac{h_k-1}{h_k-1+\lambda-h_k r_*}.} For $t'>t$, the quotient $H_i(t')/H_i(t)$ decreases with $r_i$, since the derivative of $(1+t(r_i-1))/(1+t'(r_i-1))$ has the sign of $t-t'$. Every factor therefore grows by at most $C_*^{1/n}\le b$. The winner mass never falls, giving the donor bound. Every coordinate moves monotonically, so the transfer plan of Theorem 3 attains the minimum. \done
+
+\subh{Why the adaptive step is feasible}
+In (\ref{proposal}) the ratio to a member of $S$ grows by $1/(1-d)$, and every other winner ratio is unchanged. Each component retains at least $1-d$ of its former probability. The inequalities are linear in the proposed distribution, so the weighted mixture and the blend with $u$ preserve them. A recipient excluded from all later subsets can only maintain or increase its mass. Two steps with $d\le1/2$ therefore preserve the reference margins and cap their increases at $\log4$.
+
+For $d\ge0$ the gain in (\ref{proposal}) decreases with $V$. On the second step, a nonnegative gain at $\max\{c(S),h(S)\}$ implies a nonnegative gain for each estimate separately. The mixture of accepted proposals and the no-move option has nonnegative gain under $c$ by concavity of $\log$. Summing over both steps telescopes to $c^\top\log(q/p)\ge0$. The first step need not improve the score under $h$, and neither step guarantees a gain under the true distribution $\pi$.
+\sourcebar{Interpretation\quad The step-count result concerns an unrestricted choice of donor and recipient pairs satisfying the stated limits. The learned subset policy need not find this path.}
+
+\sheet{Cohorts and controls}{APPENDIX B.1\quad / \quad DATA}{Sources, grouping and sample exclusions}
+\label{dataN}
+The experiments use four-class tabular prediction problems. In N the training quartiles define the four classes. In each stage, the loss uses the archived class label. The model can exploit class order through the ordinal predictor and through the order of the coupling intervals.
+
+\subh{Stages N and O}
+{\small\begin{tabularx}{\linewidth}{@{}Ylrrr@{}}
+\toprule
+\head{Source}&\head{Grouping unit}&\head{N groups}&\head{O groups}&\head{O rows}\\
+\midrule
+\texttt{causaldata/credit\_cards}&Source row&3,072&2,640&2,640\\
+\texttt{stevedata/clemson\_temps}&Year and month&803&19&570\\
+\texttt{fpp3/bank\_calls}&UTC date&108&0&0\\
+\texttt{dslabs/us\_contagious\_diseases}&State and year&1,555&182&450\\
+\midrule
+Total&&5,538&2,841&3,660\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B1. Each N task has 3,072 rows. The O columns count only groups unused in the earlier evaluation. The source names correspond to age, maximum temperature, call volume and case counts.}
+
+The entire O sample contains 2,640 new rows per task. Of those 10,560 rows, 6,900 share groups with N. This includes all 2,640 call-volume rows, 2,070 temperature rows and 2,190 incidence rows. These exclusions depend on group overlap. The accepted age rows lack person identifiers, so repeated individuals cannot be ruled out. The incidence task includes positive counts only. Random dates test interpolation, with no claim about future forecasts.
+
+\subh{Stage P}
+{\small\begin{tabularx}{\linewidth}{@{}lYlrr@{}}
+\toprule
+\head{Task}&\head{Source}&\head{Unit}&\head{Groups}&\head{Rows}\\
+\midrule
+Exam&\texttt{mlmRev/Chem97}&School&1,147&3,072\\
+Family&\texttt{wooldridge/labsup}&Source row&3,072&3,072\\
+Survey&\texttt{stevedata/anes\_partytherms}&Respondent&2,957&3,072\\
+Television&\texttt{stevedata/TV16}&Respondent&3,072&3,072\\
+\midrule
+Total&&&10,248&12,288\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B2. Each task contributes 27,648 predictions. The split audit checks each of the three base seeds against 8,072 historical rows per source.}
+
+Among tasks with restorable models and sufficient observations, the study chose those with the most remaining groups. The audit found zero overlap in source identifiers, defined groups, feature combinations and encoded rows. Family observations can still share people or households. This selection favors data-rich sources and does not sample tasks uniformly.
+\sourcebar{Sources\quad \an\quad / \quad \bv\quad / \quad \go{results/groups.csv}{P overlap audit}\quad / \quad \go{results/input_hashes.csv}{Input hashes}. H through M are historical evaluations. N and O reuse M sources, and P samples additional previously studied sources.}
+
+\sheet{Sensitivity to the constraint}{APPENDIX B.2\quad / \quad ADDITIONAL RESULTS}{Estimator gains and constraint costs}
+\subh{Paired comparisons on new O groups}
+{\small\begin{tabularx}{\linewidth}{@{}lYrr@{}}
+\toprule
+\head{v0.1b rule}&\head{Comparator}&\head{NLL difference}&\head{Paired 99\% interval}\\
+\midrule
+Winner fixed&Temperature scaling&$-0.053842$&$[-0.081614,-0.031331]$\\
+Winner fixed&Teacher, winner fixed&$-0.020510$&$[-0.034131,-0.010657]$\\
+Winner fixed&Residual, winner fixed&$-0.012700$&$[-0.025112,-0.003755]$\\
+Free&Teacher&$-0.027691$&$[-0.041513,-0.017080]$\\
+Free&Multiclass tree&$-0.047110$&$[-0.063823,-0.030829]$\\
+Free&Free residual&$-0.015327$&$[-0.028673,-0.005467]$\\
+\midrule
+Winner fixed&Same mixture, free&$+0.007439$&$[+0.003360,+0.011857]$\\
+Winner fixed&Earlier general Ball&$-0.042059$&$[-0.074792,-0.019250]$\\
+Strict&Ball, same estimate&$+0.066103$&$[+0.041773,+0.096755]$\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B3. The first six rows are the designated winner-only and free comparisons. The other rows distinguish the price of a fixed decision from the cost of strict protection. All differences use (\ref{estimand}).}
+
+Grouping temperature by year and incidence by state gave an interval of $[-0.025667,-0.003869]$ against the winner-fixed residual. On temperature alone, the corresponding interval widened to $[-0.059605,+0.004505]$. With each of the three tasks omitted in turn, the smallest mean gain against this residual was 0.008222.
+
+Fitting the mixture weights did not clearly beat simply averaging the five nonuniform experts. The latter scored 1.039577 after winner projection. The paired difference for fitted minus equal weights was $-0.003498$ with interval $[-0.008499,+0.001558]$. On all O rows, including overlapping groups, fitted weights scored 0.942169 versus 0.933145 for equal weights. These weight comparisons were exploratory.
+
+\subh{How much protection is required?}
+Enforcing $\min\{m_i(p),\delta\}$ on new O groups gave NLL values of 1.038509, 1.041585, 1.048946 and 1.062719 for $\delta$ equal to 0.125, 0.25, 0.5 and 1, respectively. This is a minimum lead, distinct from a limit $\epsilon$ on how far any original margin can fall.
+
+With a fixed winner and a maximum decrease $\epsilon$, the loss infimum on an error is
+$\log(1+\exp([m_y(p)-\epsilon]_+))$. This follows from the two-class argument in Theorem 1 with the relaxed lead. The archived N calculation required $\epsilon\ge0.441425$ to reach the TS score even with labels. The earlier estimate near 0.382 dropped the winner constraint. The difference comes from truncating the required margin at zero.
+In the post hoc comparison of a 0.125 floor against the earlier fixed-winner residual, the mean difference was $-0.010270$ with interval $[-0.022654,-0.001255]$. Because several floors were examined, the required lead should be fixed before an independent test.
+\sourcebar{Evidence\quad \op\quad / \quad \oo\quad / \quad \bv\quad / \quad \an. The two relaxation thresholds are necessary conditions for their respective feasible sets. They are not learned operating points.}
+
+\sheet{Controls and robustness}{APPENDIX B.3\quad / \quad STAGE P}{Task effects and the role of feedback}
+{\small\begin{tabularx}{\linewidth}{@{}Yrrrr@{}}
+\toprule
+\head{Task}&\head{Strict v0.1b}&\head{v0.1c}&\head{Direct KL}&\head{General Ball}\\
+\midrule
+Exam&1.044566&1.044067&1.045134&1.044307\\
+Family&1.285999&1.285232&1.285384&1.271543\\
+Survey&0.997383&0.996039&0.995917&0.950402\\
+Television&1.330452&1.332060&1.330431&1.315145\\
+\midrule
+Mean&1.164600&1.164349&1.164216&1.145349\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B4. Mean Stage P NLL. Direct KL enforces the same margin interval as v0.1c. Ball limits the centered log displacement and keeps the winner. The winner-only and free v0.1b outputs scored 1.146985 and 1.141763.}
+
+\subh{What changes when the feedback is removed?}
+{\small\begin{tabularx}{\linewidth}{@{}Ylrr@{}}
+\toprule
+\head{Control}&\head{Parameters}&\head{Difference}&\head{99\% interval}\\
+\midrule
+Scalar reconstruction&Fixed&0.000&$[0.000,0.000]$\\
+Independent coupling&Fixed&$+0.068$&$[-0.091,+0.228]$\\
+Independent coupling&Reselected&$+0.072$&$[-0.117,+0.277]$\\
+No feedback&Fixed&$+0.288$&$[-0.099,+0.780]$\\
+Static estimate&Reselected&$-42.659$&$[-70.890,-13.926]$\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B5. Stage P differences in millionths of a nat, v0.1c minus control. The static comparison allows selection of the no-move weight at the second step.}
+
+The reoptimized static comparison favors v0.1c, whereas the fixed intervention leaves the sign uncertain. Removing only the interaction in (\ref{scalar}) also gives an interval spanning zero. The static contrast does not isolate the coupling term.
+
+\subh{Cumulative floors}
+A post hoc test set $L_i$ to the largest log margin over v22 through v26 and strict v27, with $U_i=m_i(p)+\log4$. Both bounds are zero for $j$. The cumulative rule starts from $\operatorname{softmax}(-L)$, applies the adaptive policy and clips the final log margins at $U$. A two-step plan then realizes the endpoint from $p$. Historical floors apply at the endpoint. Clipping can invalidate the pre-clipping estimated-gain argument.
+
+All 110,592 cumulative forecasts met the floors within tolerance. The score was 1.164377 versus 1.164264 for direct KL with identical floors, a paired difference of $+0.000113$ with interval $[+0.000001,+0.000222]$. In this sensitivity analysis the direct control had lower loss. Cumulative latency was not measured separately.
+\sourcebar{Data\quad \pp\quad / \quad \pscores\quad / \quad \go{results/c_cumulative.csv}{Cumulative comparisons}. For direct projection use $\ell_i=p_j e^{-U_i}$ and $u_i=p_j e^{-L_i}$ in Appendix A.1.}
+
+\sheet{Earlier comparisons}{APPENDIX B.4\quad / \quad HISTORICAL EVIDENCE}{Separating winner loss from allocation}
+Let $I=\unit_{\{y=j\}}$, $h=q_j$ and $r_i=q_i/(1-h)$ for each competitor. Factoring the true-class probability gives
+\eqn{\ell(q,y)=\underbrace{-I\log h-(1-I)\log(1-h)}_{\text{binary winner loss}}
+             \ \underbrace{-(1-I)\log r_y}_{\text{competitor contribution}} .}
+The final term is defined as zero when $y=j$. Its mean uses every row in the denominator. A strict correction increases $h$ whenever it moves, so it can offset a better allocation on errors with a larger binary loss.
+
+On Stage N, v0.1a increased binary loss by 0.009456 and reduced the competitor contribution by 0.009424 relative to the reference. The net difference was $+0.000032$. On new O groups, the fixed-winner ensemble improved both terms relative to TS. The two reductions were 0.025853 and 0.027989, respectively. These are arithmetic decompositions of paired scores, without a causal attribution to training components.
+
+\subh{Additional Stage N controls}
+The reference scored 1.506181 and v0.1a scored 1.506213. With the same strict margins, direct KL scored 1.506184. The v0.1a difference was $+0.000029$ with interval $[-0.000130,+0.000182]$. Against a margin-preserving Ball correction it was $-0.000016$ with interval $[-0.000187,+0.000148]$.
+
+Among probability-only controls, ensemble temperature scaling scored 1.044320, vector scaling 1.064236 and Dirichlet calibration \cite{kull} 1.344471. Validation selection across standard methods and blends gave 1.036984 and changed 6,529 original decisions. These scores depend on the particular fits and regularization. In a supplementary common-temperature test allowing smaller margins, v0.1a reached 1.043522 and direct KL reached 1.043440.
+
+\subh{The 24 historical tasks}
+{\small\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\head{Control}&\head{NLL}&\head{v0.1c minus control}&\head{Wins / ties / losses}\\
+\midrule
+Reference&1.238353&$-0.002627$&20 / 1 / 3\\
+Strict v0.1a&1.237820&$-0.002094$&21 / 1 / 2\\
+Strict v0.1b&1.235913&$-0.000188$&14 / 1 / 9\\
+Matched direct KL&1.235900&$-0.000175$&12 / 1 / 11\\
+General Ball&1.177551&$+0.058174$&0 / 0 / 24\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table B6. Stages H through M, 73,728 rows. The v0.1c mean was 1.235725. For direct KL the 99\% interval over 50,000 task resamples was $[-0.000683,+0.000259]$. These tasks informed development.}
+\sourcebar{Data\quad \go{results/a_tests.csv}{N tests}\quad / \quad \go{results/c_history.csv}{H--M history}\quad / \quad \oo. One historical training block lacked a fourth class. The archived procedure substituted teacher forecasts for its three tree channels. P required no such substitution.}
+
+\sheet{Implementation}{APPENDIX C.1\quad / \quad REPRODUCIBILITY}{Estimators and policy selection}
+\label{impl}
+\subh{Reference inputs and training blocks}
+The released implementation begins with encoded features $X$, archived prediction channels, teacher probabilities and a three-seed array of reference outputs. Base prediction construction lies upstream of the released correction interface. For each training block, rows 1--300 fit downstream predictors and rows 301--600 supply validation scores. Tree refits use all 600 rows before evaluation. The teacher retains its archived cross-fitted training predictions and its refit. The evaluation labels enter scoring only.
+
+\subh{Tree and residual models}
+All CatBoost models have depth four, learning rate 0.075 and leaf regularization 3. The ordinary multiclass and three binary ordinal fits use 130 iterations. The teacher-offset model uses 65. The ordinal channel sorts three estimated exceedance probabilities in descending order, appends boundaries one and zero and takes adjacent differences. It floors each result at 0.0005 and renormalizes.
+
+Let $a,t,z$ denote the stored probability channel \texttt{q}, the teacher and the softmax of the stored logits. Write $l(v)$ for the centered log of $v$ after flooring at $10^{-30}$. For $d$ features the $3d+29$ columns of the training design are
+\eqn{D=[1,X,|X|,(|X|-1)_+,a,t,z,0.35l(t),0.35l(a),0.12\clp(l(z),-6,6),a-t].}
+With $Y$ the one-hot labels and $W_0=0$, the update is
+\eqn{W_{k+1}=(D^\top D/2+300\gamma I)^{-1}D^\top
+ \big[D W_k/2+Y-\operatorname{softmax}(\log t+D W_k)\big].}
+The implementation reuses the linear solve over 12 iterations. The mixture uses $\gamma=0.06$ and fits (\ref{wfit}) by constrained sequential least squares, with tolerance $10^{-12}$ and at most 200 iterations.
+
+\subh{Search spaces}
+\pitem{v0.1a.}{The four ridge penalties are $0.006,0.06,0.6,10^6$. The teacher interpolation uses $\rho\in\{0.10,0.80\}$. Six blend weights $\{0,0.125,0.25,0.5,0.75,1\}$ yield 48 candidates. Strict v0.1b also selects from these six weights after projection.}
+\pitem{v0.1c.}{Initial weights are either uniform over the first five experts or halfway between those weights and $\widehat w$. The debit caps are 0.125, 0.25 and 0.5. Powers are 1 and 3, blends are 0, 0.25, 0.5 and 1, and feedback rates are 2 and 8. Selection retains the first score within a $10^{-12}$ tie tolerance. Direct KL and local clipping reselect a log coefficient from 0.8, 1 and 1.2 along with smoothing and residual strength.}
+\subh{Search budget and runtime}
+The direct control spends its validation budget on the target distribution. The transfer rule spends part of that budget on how to move toward the target. Equal search budgets do not imply equal latency. Table 7 reports the cost of the selected policies.
+\sourcebar{Code\quad \go{common/tree_fit.py}{Tree fitting}\quad / \quad \go{common/experts.py}{Experts}\quad / \quad \go{common/selection.py}{Validation criterion}\quad / \quad \go{src/c.py}{Transfer grid}. The public outputs are \texttt{a}, \texttt{b\_winner}, \texttt{b\_free}, \texttt{b\_strict}, \texttt{c} and \texttt{c\_cumulative}.}
+
+\sheet{Numerical verification}{APPENDIX C.2\quad / \quad REPRODUCIBILITY}{What can be checked from the release?}
+\subh{Public and full-archive checks}
+The public checkout includes code, aggregate tables, technical reports and synthetic data. The original row-level data, evaluation labels and fitted models are outside the public distribution. The following commands run from the pinned checkout under Linux with Python 3.12. The C++ checks use \texttt{g++}.
+{\small\ttfamily
+sha256sum --quiet -c SHA256SUMS\\
+python -m pip install -r requirements.txt\\
+bash verify.sh --demo\par}
+The demo checks the implementation on synthetic inputs. The public tables support arithmetic checks of the published summaries. Repeating the fits and group bootstrap requires the original inputs and grouping records. The original optimization study used Python 3.12.16 and GCC 14.2.0 on Linux x86-64 with floating-point contraction disabled.
+
+In that study the largest absolute error across 1,656 archived NLL values was below $8.89\times10^{-16}$. Refit and frozen runs each matched the previous implementation byte for byte on their recorded probability arrays. When comparing rebuilt and stored coefficients, 116 of 432 mixture coefficients differed by at most $1.033\times10^{-14}$. Bitwise replay on a fixed platform does not imply identical fitted parameters across platforms.
+
+\subh{Additional numerical checks for this report}
+We used Python 3.12.16 and NumPy 2.3.5 with seed 2718 to draw 10,000 four-class examples from symmetric Dirichlet laws with unit parameters. The script appended to the LaTeX source uses the released Python projection, minimax and feedback routines. It evaluates all four possible labels and tests the projection inequality at all eight box corners per example.
+
+{\small\begin{tabularx}{\linewidth}{@{}Yr@{}}
+\toprule
+\head{Diagnostic}&\head{Largest observed value}\\
+\midrule
+First-order projection residual in (\ref{vi})&$6.67\times10^{-16}$ or less\\
+Absolute error in two-step mass identity&$2.43\times10^{-16}$ or less\\
+Dual upper bound minus worst gain in (\ref{dual})&$4.45\times10^{-16}$ or less\\
+Absolute scalar message error in (\ref{scalar})&$3.34\times10^{-16}$ or less\\
+Absolute output difference, pair versus scalar&$1.67\times10^{-16}$ or less\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table C1. Values rounded upward. Synthetic numerical residuals measure agreement with identities. They do not estimate predictive performance or replace the proofs.}
+
+For the general path in Appendix A.3, we drew competitor log increments uniformly between 0 and $\log16$. Per-step factors of 1.25, 1.5, 2 and 3 required at most 13, 7, 4 and 3 steps, respectively. All step, endpoint and movement checks passed at absolute tolerance $10^{-10}$.
+\sourcebar{Resources\quad \go{docs/Archive.md}{Archive format and commands}\quad / \quad \go{results/efficiency/runtime_reference.csv}{Replay hashes}\quad / \quad \go{results/expected.csv}{Seed scores}. The LaTeX source includes the numerical tests after the document body, between the two \texttt{PYTHON} markers.}
+
+\sheet{Frozen-model replay}{APPENDIX C.3\quad / \quad REPRODUCIBILITY}{Replay of the archived predictions}
+\subh{Probability arrays and loss}
+We ran the frozen C++ inference path on the archived evaluation blocks for stages H through P. For each output array, we hashed the double-precision values in row-major order. For each stage we sorted the array identifiers and hashed the list of identifiers, row counts and digests. All nine stage hashes matched the published records. The 1,656 arrays contain 5,009,472 four-class probability vectors. The largest absolute difference between a recomputed mean NLL and its archived value was $8.88\times10^{-16}$ nats after rounding.
+
+For all N and P rows and the new groups in O we checked that strict v0.1a, strict v0.1b and v0.1c retained the original winner and satisfied both sides of (\ref{sets}) for $\K_4$ to within $10^{-8}$ nats. All 110,592 cumulative outputs in P passed the historical margin checks. On the new O groups, fixing the strict v0.1b winner probability in (\ref{fixedh}) reproduced the lower bound of 1.139133 nats.
+
+\subh{Temperature scaling and grouped intervals}
+For each reference we fitted an inverse temperature $b$ on the first 300 training rows in N and O. We minimized the log loss of $\operatorname{softmax}(b\log p)$ over $10^{-5}\le b\le50$ by bounded scalar minimization. The mean evaluation scores matched the published 1.045104 and 1.089921 to six decimals.
+
+We averaged nine paired loss differences per observation, then sampled groups with replacement within each task. Each resample drew as many groups as the original task contained. We divided the sum of the sampled losses by the number of sampled rows and then averaged across tasks. Table C2 uses 50,000 draws per stage and a separate random seed.
+
+{\small\begin{tabularx}{\linewidth}{@{}lYrr@{}}
+\toprule
+\head{Stage}&\head{First minus second}&\head{Mean}&\head{Replay 99\% interval}\\
+\midrule
+N&Margin floor minus TS&$+0.130819$&$[+0.072686,+0.193645]$\\
+O&Fixed-winner v0.1b minus TS&$-0.053842$&$[-0.082154,-0.031021]$\\
+P&v0.1c minus strict v0.1b&$-0.000251$&$[-0.000483,-0.000020]$\\
+\bottomrule
+\end{tabularx}}
+\smalltext{Table C2. Differences in nats. O includes only previously unused groups. The bootstrap uses NumPy 2.3.5 with seed 20261225. Quantiles use linear interpolation.}
+
+\subh{Scope of verification}
+The replay uses the same observations and stored models. It checks inference and scoring without retraining the tree ensembles. The matched direct KL and general Ball controls fall outside the released outputs. Their scores and paired intervals come from the published comparison tables. For P, Table C2 compares v0.1c with its strict predecessor, whose outputs are available for replay.
+\sourcebar{Replay\quad \go{results/efficiency/runtime_reference.csv}{Stage hashes}\quad / \quad \go{results/expected.csv}{Archived NLL}\quad / \quad \go{results/c_P.csv}{Stage P controls}. The script between the \texttt{REPLAY} markers in the LaTeX source requires the original evaluation data and frozen models.}
+
+\label{lastpage}
+\end{document}
+% Numerical checks for Appendix C.2. Run from the project root with the report source in docs.
+% Run in that directory with the pinned Python environment.
+% sed -n '/^% PYTHON-BEGIN$/,/^% PYTHON-END$/p' docs/RDT_Technical_Report.tex | sed '1d;$d;s/^% //' | OPENBLAS_NUM_THREADS=1 python
+% PYTHON-BEGIN
+% import numpy as np
+% from common.math_ops import joint, top, winner
+% rnd = np.random.default_rng(2718)
+% n = 10000
+% p, c, pi, r = rnd.dirichlet(np.ones(4), size=(4,n))
+% j = np.argmax(p,axis=1)
+% i = np.arange(n)
+% mask = winner(p)
+% q = joint(p,c,mask)
+% t = joint(p,r,mask)
+% lam = (q[i,j]/p[i,j])[:,None]
+% z = p + 2*(q-p)/(2+lam)
+% for u,v in [(p,z),(z,q)]:
+%     ratios = ((v[i,j]/u[i,j])[:,None])/(v/u)
+%     assert ratios.min()>1-1e-10 and ratios.max()<2+1e-10
+%     assert (v/u).min()>.5-1e-10
+%     assert np.abs(v.sum(1)-1).max()<1e-10
+% spent = (np.maximum(0,p-z)+np.maximum(0,z-q)).sum(1)
+% assert np.max(np.abs(spent-abs(q-p).sum(1)/2))<1e-10
+% d = np.log(q/p)
+% assert np.linalg.norm(d-d.mean(1, keepdims=True),axis=1).max()<=np.log(4)+1e-10
+% assert np.sum(pi*(np.log(t/q)-np.log(pi/c)),axis=1).max()<1e-10
+% for y in range(4):
+%     A = p[i,j]+(j!=y)*p[:,y]
+%     bound = np.log((A+(1-A)/4)/p[:,y])
+%     assert np.min(-np.log(q[:,y])-bound)>-1e-10
+%     weights = np.where(mask | (np.arange(4)==y),1,.25)
+%     oracle = p*weights
+%     oracle /= oracle.sum(1,keepdims=True)
+%     assert abs(-np.log(oracle[:,y])-bound).max()<1e-10
+% a,b = rnd.dirichlet(np.ones(2),size=(2,n))
+% L,R = rnd.random((2,n,2))
+% f = np.minimum(a[:,0],b[:,0])
+% g = f*L[:,0]*R[:,0]+(a[:,0]-f)*L[:,0]*R[:,1]
+% g += (b[:,0]-f)*L[:,1]*R[:,0]+(1-a[:,0]-b[:,0]+f)*L[:,1]*R[:,1]
+% h = (a*L).sum(1)*(b*R).sum(1)
+% h += (f-a[:,0]*b[:,0])*(L[:,0]-L[:,1])*(R[:,0]-R[:,1])
+% assert abs(g-h).max()<1e-10
+% from common.math_ops import minimax
+% from src.c import first_transfer, finish, _check_steps
+% from itertools import product
+% print("NumPy", np.__version__)
+% print("movement residual", abs(spent-abs(q-p).sum(1)/2).max())
+% print("scalar residual", abs(g-h).max())
+% # Enumerate all eight vertex choices using the reference winner in each row.
+% vertices = []
+% for corner in product([.25,1.],repeat=3):
+%     u = np.ones_like(p)
+%     u[~mask] = np.tile(corner,n)
+%     vertex = p*u
+%     vertex /= vertex.sum(1,keepdims=True)
+%     vertices.append(vertex)
+% vi = max((np.sum(c*x/q,axis=1)-1).max() for x in vertices)
+% assert vi < 1e-10
+% print("projection residual",vi)
+% target,tau = minimax(p,c,r,mask)
+% mix = c+tau*(r-c)
+% dual = np.sum(mix*np.log(joint(p,mix,mask)/p),axis=1)
+% worst = np.minimum((c*np.log(target/p)).sum(1),(r*np.log(target/p)).sum(1))
+% gap = dual-worst
+% assert gap.min() >= -1e-10
+% assert gap.max() < np.log(4)/2**23+1e-12
+% print("dual certificate", gap.max())
+% # A general monotone target, with log increments in [0, log(16)].
+% scale = np.exp(-rnd.uniform(0,np.log(16),size=p.shape))
+% scale[mask] = 1
+% goal = p*scale
+% goal /= goal.sum(1,keepdims=True)
+% lam = goal[i,j]/p[i,j]
+% C = 1/scale.min(1)
+% minratio = lam/C
+% for base in (1.25,1.5,2.,3.):
+%     count = np.ceil(np.log(C)/np.log(base)).astype(int)
+%     assert (base**(count-1)<C).all() and (C<=base**count).all()
+%     prev = p
+%     flow = np.zeros(n)
+%     for k in range(1,count.max()+1):
+%         level = C**np.minimum(k/count,1.)
+%         t = (level-1)/(level-1+lam-level*minratio)
+%         state = p+t[:,None]*(goal-p)
+%         ratio = (state[i,j]/prev[i,j])[:,None]/(state/prev)
+%         assert ratio.min() >= 1-1e-10 and ratio.max() <= base+1e-10
+%         assert np.min(state/prev)>=1/base-1e-10
+%         flow += np.maximum(prev-state,0.).sum(1)
+%         prev = state
+%     assert np.max(abs(prev-goal)) < 1e-10
+%     err = abs(flow-abs(goal-p).sum(1)/2).max()
+%     assert err<1e-10
+%     print("factor, maximum steps, movement residual",base,count.max(),err)
+% # Exercise the released feedback implementation on random forecasts.
+% E = rnd.dirichlet(np.ones(4),size=(n,6))
+% w = np.broadcast_to([.2,.2,.2,.2,.2,0.],(n,6))
+% pool = (E*w[:,:,None]).sum(1)
+% shared = first_transfer(p,pool,.5,1,1.,.001,E)
+% args = (p,pool,E,w,shared,.5,1,1.,8.)
+% main = finish(*args,"pair")
+% direct = finish(*args,"direct")
+% err = abs(main-direct).max()
+% assert err<1e-10
+% print("adaptive residual",err)
+% print("step checks",_check_steps(p,shared[0],main,pool))
+% p = np.array([[.50,.25,.15,.10]])
+% c = np.array([[.44,.34,.16,.06]])
+% assert np.allclose(top(p,c),c)
+% assert np.allclose(joint(p,c,winner(p)),[[.94/1.8,.94/3.6,.94/6,.06]])
+% print('All checks passed')
+% PYTHON-END
+%
+% Frozen replay for Appendix C.3. Restore the inputs and models as described in docs/Archive.md.
+% Run from the project root with the report source in docs.
+% sed -n '/^% REPLAY-BEGIN$/,/^% REPLAY-END$/p' docs/RDT_Technical_Report.tex | sed '1d;$d;s/^%$//;s/^% //' | OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python
+% REPLAY-BEGIN
+% """Run from the checkout with the original evaluation blocks and frozen models."""
+% import csv
+% import hashlib
+% from pathlib import Path
+% import numpy as np
+% from scipy.optimize import minimize_scalar
+% from scipy.special import log_softmax
+% from common.cache import build
+% from common.data import STAGES, paths, read_input
+% from common.math_ops import margin
+% from src.frozen import Frozen
+%
+% engine = Frozen(build())
+% rng = np.random.default_rng(20261225)
+% def table(name):
+%     with Path("results",name+".csv").open(encoding="utf-8-sig") as f:
+%         return list(csv.DictReader(f))
+%
+% expected = {(r["stage"],r["model"],int(r["seed"])):r for r in table("expected")}
+% frozen = {r["stage"]:r for r in table("efficiency/runtime_reference") if r["path"]=="frozen"}
+% def mean_task_draws(loss, group, draws):
+%     inv = np.unique(group,return_inverse=True)[1]
+%     sums = np.bincount(inv,weights=loss)
+%     sizes = np.bincount(inv)
+%     n = len(sizes)
+%     result = np.empty(draws)
+%     for i in range(0,draws,128):
+%         z = rng.integers(0,n,(min(128,draws-i),n))
+%         result[i:i+128] = sums[z].sum(1)/sizes[z].sum(1)
+%     return result
+%
+% def temperature(p,y):
+%     logits = np.log(p)
+%     def risk(b):
+%         return -log_softmax(b*logits[:300],axis=1)[np.arange(300),y[:300]].mean()
+%     opt = minimize_scalar(risk,bounds=(1e-5,50),method="bounded",options={"xatol":1e-12})
+%     assert opt.success
+%     return -log_softmax(opt.x*logits[600:],axis=1)[np.arange(len(p)-600),y[600:]]
+%
+% n_arrays = n_vec = 0
+% maxerr = 0.
+% for stage in STAGES:
+%     entries,losses,groups,labels = {},{},{},{}
+%     flips = drops = rows = fails = 0
+%     for f in paths(stage):
+%         task = f.stem.rsplit("_",1)[0]
+%         if stage in "NOP":
+%             d = read_input(f)
+%             fresh = d["fresh"] if stage=="O" else np.ones(len(d["y"])-600,bool)
+%             if fresh.any():
+%                 if task in groups:
+%                     assert np.array_equal(groups[task],d["group"][fresh])
+%                     assert np.array_equal(labels[task],d["y"][600:][fresh])
+%                 groups[task] = d["group"][fresh]
+%                 labels[task] = d["y"][600:][fresh]
+%         for slot,(seed,outputs,y) in enumerate(engine.predict(f,stage)):
+%             ix = np.arange(len(y))
+%             def nll(q):
+%                 return -np.log(q[ix,y])
+%             for name,q in outputs.items():
+%                 assert (q>0).all() and np.max(abs(q.sum(1)-1))<1e-8
+%                 ref = expected[stage,f.stem,seed][name]
+%                 maxerr = max(maxerr,abs(float(ref)-nll(q).mean()))
+%                 key = f"{stage}/{f.stem}/{seed}/{name}"
+%                 entries[key]=(len(q),hashlib.sha256(q.tobytes(order="C")).hexdigest())
+%             if stage not in "NOP" or not fresh.any():
+%                 continue
+%             p = d["anchor"][slot,600:]
+%             winner = p.argmax(1)
+%             a = p[ix,winner]+p[ix,y]*(y!=winner)
+%             floor = np.log(a/p[ix,y])
+%             strict = np.log((a+(1-a)/4)/p[ix,y])
+%             candidate = outputs["c" if stage=="P" else "b_winner"]
+%             rows += int(fresh.sum())
+%             flips += int((candidate.argmax(1)!=winner)[fresh].sum())
+%             shift = margin(candidate)-margin(p)
+%             drops += int((shift.min(1)<-1e-8)[fresh].sum())
+%             for model in ("a","b_strict","c"):
+%                 strict_output = outputs[model]
+%                 gain = margin(strict_output)-margin(p)
+%                 assert (strict_output.argmax(1)==winner).all()
+%                 assert gain.min()>-1e-8 and gain.max()<np.log(4)+1e-8
+%             fixed = outputs["b_strict"][ix,winner]
+%             scale = fixed/p[ix,winner]
+%             best = np.minimum(scale*p[ix,y], 1-fixed-scale*(1-a)/4)
+%             fixed_loss = -np.log(np.where(y==winner,fixed,best))
+%             if stage=="P":
+%                 assert (outputs["c_cumulative"].argmax(1)==winner).all()
+%                 assert (margin(outputs["c_cumulative"])-margin(p)).max()<np.log(4)+1e-8
+%                 h = [p,outputs["a"],outputs["b_strict"]]+[d[k][slot,600:] for k in ("p22","p23","p24")]
+%                 need = np.maximum.reduce([margin(x) for x in h])
+%                 fails += int(((margin(outputs["c_cumulative"])-need).min(1)<-1e-8).sum())
+%                 comp = nll(outputs["b_strict"])
+%                 test = nll(candidate)
+%             else:
+%                 comp = temperature(d["anchor"][slot],d["y"])
+%                 test = floor if stage=="N" else nll(candidate)
+%             values = np.stack([test,comp,floor,strict,fixed_loss,nll(outputs['b_strict'])],axis=1)[fresh]
+%             losses.setdefault(task,[]).append(values)
+%     total = sum(n for n,h in entries.values())
+%     payload = "".join(f"{k} {entries[k][0]} {entries[k][1]}\n" for k in sorted(entries))
+%     assert total == int(frozen[stage]["vectors"])
+%     assert len(entries) == int(frozen[stage]["arrays"])
+%     match = hashlib.sha256(payload.encode()).hexdigest()==frozen[stage]["sha256"]
+%     print(stage,len(entries),total,"byte match",match,flush=True)
+%     assert match and fails==0 and flips==0
+%     n_arrays += len(entries)
+%     n_vec += total
+%     if not losses:
+%         continue
+%     draws,means = [],[]
+%     for k in sorted(losses):
+%         assert len(losses[k])==9
+%         avg = np.mean(losses[k],axis=0)
+%         means.append(avg.mean(0))
+%         draws.append(mean_task_draws(avg[:,0]-avg[:,1],groups[k],50000))
+%     m = np.mean(means,axis=0)
+%     ci = np.quantile(np.mean(draws,axis=0),[.005,.995])
+%     print("estimates",stage,m,m[0]-m[1],ci,"outputs, flips, drops, cumulative failures",
+%           rows,flips,drops,fails,"groups",sum(len(np.unique(g)) for g in groups.values()))
+% print("arrays, vectors, maximum error",n_arrays,n_vec,maxerr)
+% assert n_arrays==1656 and n_vec==5009472 and maxerr<1e-8
+% REPLAY-END
