@@ -1,6 +1,8 @@
-# Replaying the archived experiments
+# Experiment archive
 
-The original experiments require the separate input arrays and model packs. For the public example, see the [quickstart](../README.md#quickstart). To replay the full study, extract the archive and run commands from its `RDT` directory. The verified environment used Linux x86-64, Python 3.12.16, GCC 14.2.0 and packages pinned in `requirements.txt`.
+The commands below use the original input arrays and fitted model packs. The [public example](../README.md#quickstart) runs without these files.
+
+For the full experiment, run the commands from the extracted `RDT` directory. The test environment used Linux x86-64, Python 3.12.16, GCC 14.2.0 and the versions in `requirements.txt`.
 
 ```bash
 sha256sum --quiet -c SHA256SUMS
@@ -71,4 +73,4 @@ The `inputs` files contain stage-specific evaluation features and reference prob
 - `common/models` holds coefficients, trees, mixture weights and selected policies for 72 models. The historical exception for `life_2103` uses teacher predictions because training lacks one class.
 - `common/native` contains shared mathematics, experts and safeguards. In `native/all.cpp`, `run_abc` returns four values each for a, free b, winner-preserving b, raw c and guarded c, in that order. `run_rows` appends four values for strict b. `src/frozen.py` computes cumulative c on P.
 - `results/expected.csv` contains per-seed reference values. `scores.csv` breaks down results by task. The `fresh` subset in `b_O.csv` covers new groups. See `c_P.csv` and `c_history.csv` for controls and `c_cumulative.csv` for the cumulative variant. Historical checks are in `c_timing.csv`, `native_checks.txt` and `python_checks.txt`. In `results/efficiency`, `runtime_` files are the latest measurements and `audit_` files are from the preceding study.
-- The research records retain earlier method identifiers. Historical paths refer to the original environment. The archive excludes raw preprocessing before the shared inputs, earlier baseline training and the original end-to-end latency environment.
+- Paths in the reports refer to the original study directories. The archive starts at the shared inputs. It excludes raw preprocessing, earlier baseline training and the original end-to-end latency environment.

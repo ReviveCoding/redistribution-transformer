@@ -1,8 +1,8 @@
-# Execution costs across RDT v0.1a, v0.1b and v0.1c
+# Shared computation in RDT v0.1a–v0.1c
 
-When verifying all three variants, sharing fits across common training prefixes saved the most time. For inference with fitted models, load the weights and policies and share experts across three seeds per input. We report the two costs separately.
+The refit benchmark measures the cost of fitting each distinct training prefix once. The frozen benchmark loads stored policies and weights, then evaluates the experts once per input for all three seeds. The workloads differ, so their timings are reported separately.
 
-## 1. Measured savings
+## 1. Runtime by workload
 
 | Same 9 stages and 1,656 NLL checks | Trial 1 (s) | Trial 2 (s) | Trial 3 (s) | Median (s) | Speedup vs. original |
 |---|---:|---:|---:|---:|---:|
@@ -30,7 +30,7 @@ The first three rows reuse the original a coefficients, refit b and c experts an
 
 Each stage minimizes mean validation loss plus 0.4 times the standard error of paired differences against the reference. `common/selection.py` controls candidate order and the 10⁻¹² tie tolerance. A margin is the log probability ratio of the reference winner to each competitor. Cumulative inference starts from the largest margin per competitor across the reference, a, strict b and three historical paths. It therefore requires both a and strict b.
 
-### Remaining bottlenecks
+### Stage P runtime profile
 
 We ran the 12 inputs for P three times and took the median fraction of total time for each component.
 
@@ -70,7 +70,7 @@ Cells show medians of nine trial means per call. Active policies benefit more be
 
 Equivalence applies to the archived inputs and tested environment. This audit leaves predictive improvements and generalization open. Per-seed NLL values and historical findings remain unchanged.
 
-## 5. Evidence
+## 5. Benchmark records
 
 In `results/efficiency`, `python.csv` records run times and errors, `native.csv` records repeated calls and `profile.csv` breaks down P. Integrated runs in `python.csv` use one row for H through P. The `active` indicator in `native.csv` is 0 for inactive and 1 for active. Use `bash verify.sh --profile P 3` with the archive to repeat profiling. The package omits duplicate copies of the original source.
 

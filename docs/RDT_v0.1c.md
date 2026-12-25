@@ -1,14 +1,12 @@
 # RDT v0.1c (v28) | Two-step redistribution and direct controls
 
-This report retains the original experiment identifiers and paths. See the [current guide](../README.md) and [archive instructions](Archive.md). A correction to Section 3.2 gives 0 wins, 5 ties and 4 losses for television vs. v27 over 9 combinations. The task mean is unchanged.
+[Methods](../README.md) · [Experiment archive](Archive.md) · [Paired results](../results/c_P.csv)
 
-## Study scope
+December 24, 2026 · Evaluation P · Four-class predictions and single-row CPU inference
 
-December 24, 2026 · Four-class probability prediction · Single-row CPU inference · Research candidate
+## Main results
 
-## Decision
-
-v28 preserved all winner-to-competitor margins. On P, four tasks with groups disjoint from prior data, it reduced mean NLL by 0.000251 vs. strict v27, or 0.0215%. It scored 0.019000 above general Ball with the same inputs and 0.000133 above reoptimized direct KL with the same margins. An independent redistribution advantage remains unestablished.
+The two-step policy preserved the reference winner and every competitor margin on P. Across four held-out tasks, mean NLL fell by 0.000251 (0.0215%) relative to strict v27. Mean NLL exceeded general Ball by 0.019000 on the same inputs and reoptimized direct KL projection by 0.000133 under the same margin constraints. The matched comparison gave no clear evidence of an independent benefit from redistribution.
 
 | Test | Main result | Assessment |
 |---|---|---|
@@ -20,13 +18,13 @@ v28 preserved all winner-to-competitor margins. On P, four tasks with groups dis
 | Distinct effect of the coupling | Maximum probability difference vs. scalar direct form below $5.56\times10^{-17}$ | Direct computation possible in this implementation |
 | Full single-row time vs. v19 | Final mean 303.63 → 100.49 µs, 3.02×. Separate shared correction experiment 3.26×. | Below 100× |
 
-Single-row time runs from one encoded row to four returned probabilities. Inputs and validation search budgets matched, while execution times varied. In the final comparison v28 took about 2.5% longer than general Ball and 3.1% longer than direct KL and lost on NLL to both. Timing excluded raw reads, encoding, server communication and GPU processing.
+The latency test starts with an encoded row and ends with four probabilities. Each method received the same inputs and validation search budget. In the final comparison, v28 took about 2.5% longer than general Ball and 3.1% longer than direct KL. Timing excludes raw data access, feature encoding, server communication and GPU execution.
 
-We retained v27 winner-preserving and free probabilities as distinct paths. Their results do not enter the margin-preserving v28 scores. The default model and weights stayed fixed. v28 was not adopted as the deployment default.
+The free and winner-preserving v27 variants remain separate from the strict v28 scores. The deployment baseline and its weights stayed unchanged.
 
-## 1. Why v27 stalled
+## 1. Constraints on the v27 correction
 
-### A wrong winner cannot give back probability
+### Winner probability under full margin protection
 
 The primary protected reference $p$ is the v25 prediction used for strict v27 comparisons. Section 3.4 separately protects all margins raised by v26 and v27. Let $j$ denote the winner, $x$ the new distribution and $m_i=\log(p_j/p_i)$ the original log margin. For every competitor we require
 
@@ -44,7 +42,7 @@ $$
 
 As the second term falls, the first increases or stays constant. Better competitor information can therefore coexist with higher total loss.
 
-### How much can an oracle recover?
+### Oracle bounds at fixed winner probability
 
 Fix the final v27 winner probability $H$. If competitor $y$ is correct, its maximum feasible probability is given below. The final blending coefficient is free in this calculation.
 
@@ -69,7 +67,7 @@ Projecting the same estimate $c$ by KL onto progressively tighter regions withou
 
 Relaxing only the two-step capacity offered limited potential. The KL increments use estimated distributions and can differ from realized NLL increments. We checked bounds and optimality in 896 independent linear programs over 128 random problems. The original strict v27 theory note contains the derivation and historical calculations.
 
-### Why strict redistribution cannot uniformly outperform general Ball
+### Inclusion of the strict feasible set in general Ball
 
 Let $a_i=\log(x_i/p_i)$. Its four components span at most $\log4$. Numbers spanning $L$ have variance at most $L^2/4$, so
 
@@ -82,11 +80,11 @@ Every strict four-class output therefore lies inside a winner-preserving general
 
 If general Ball policies on the same information can express every strict policy, their optimal NLL is at most the strict optimum. This does not decide a finite-budget comparison or equalize execution costs. We therefore tested performance and cheaper direct equivalents separately.
 
-## 2. Design changes in v28
+## 2. Two-step redistribution
 
-Earlier approaches could log transfers after choosing the endpoint. Here the first donor-recipient pairing identifies which experts support that move and changes the next transfer. The design reuses subset movement from v25, ratio protection from v26 and the experts and direct controls from v27.
+The first transfer identifies the experts that support each donor-recipient pair. Their predictions determine how much mass moves in the second step. The method combines subset selection from v25, ratio constraints from v26 and the expert mixture and direct controls from v27.
 
-### 2.1 Joint proposals over seven subsets and net movement
+### 2.1 Net movement across seven subsets
 
 Let $m$ be the current distribution and $c$ a trusted prediction. Evaluate every nonempty subset $S$ of the three competitors, seven in total. With $u=m(S)$ and $v=c(S)$, scaling the original subset weights by $1-d$ gives
 
@@ -99,7 +97,7 @@ The quantity $G_S=\sum_i c_i\log(x_i^S/m_i)$ measures expected NLL reduction und
 
 The single-aggregation `net` variant chooses $d\in\{0.25,0.5,0.75\}$ by validation. Realizing the target by two net transfers moves exactly $\|x-p\|_1/2$. Extra virtual proposals require no repeated transmission.
 
-### 2.2 Revising the second transfer using evidence from the first
+### 2.2 Expert feedback on the second transfer
 
 The primary `pair` policy differentiates gain at each step to obtain proposal strength.
 
@@ -122,7 +120,7 @@ Give more weight to experts that simultaneously see an overestimated donor and u
 
 For $d\ge0$, $G_S$ decreases with $v$. Retain only transfers with $G_S\ge0$ even under the less favorable distribution. By log concavity, blending proposals and then mixing with the original cannot worsen expected NLL under $c$. This does not guarantee improvement under the true distribution or retain the exact v26 minimax optimum across its two original estimates. The v26 computation remains a separate control.
 
-### 2.3 Conservation and the limits of direct reproduction
+### 2.3 Conservation and direct reconstruction
 
 Each proposal retains the competitor-to-winner ratio or multiplies it by $1-d$. With fixed input, linear protection inequalities survive probability mixing. With $d\le0.5$ at each step, every donor sends at most half its mass and each margin grows by at most $\log2$. Two steps preserve the original floors and the $\log4$ growth limit.
 
@@ -150,7 +148,7 @@ P uses previously unused rows. Among eligible stages with restorable models and 
 | exam | mlmRev/Chem97 | School | 1,147 | 3,072 |
 | Total | | | 10,248 | 12,288 |
 
-The four-class tasks use new samples from the same sources. Different family rows might represent the same person or household. Class order matters, so applications to unordered language tokens require separate evidence. External datasets and large language models remain untested.
+Stage P uses new rows from the same four data sources. Distinct rows in `family` may still refer to the same person or household. The method uses class order. These experiments do not establish generalization to external datasets, unordered classes or large-scale sequence prediction.
 
 We fixed inputs and prediction code before scoring P. The protocol and `frozen.sha256` were internal records without external preregistration. Crossing three base models with downstream seeds 201, 202 and 203 yielded 110,592 predictions on 12,288 observations. Trees trained on 300 rows and refit on 600 after 300 validation rows. We removed evaluation labels before prediction. Mixture and policy selection shared validation data and are dependent.
 
@@ -189,7 +187,7 @@ Differences subtract the comparator from v28. Negative values favor v28. Wins co
 | survey | 0.997383 | 0.996039 | 0.950403 | 0.963154 | 0.995917 |
 | television | 1.330452 | 1.332060 | 1.315145 | 1.315484 | 1.330431 |
 
-On exam, v28 scored 0.000240 below general Ball with a 99% interval [−0.005545, +0.005147]. Bidirectional Ball did better. Removing survey reverses the mean difference vs. v27 to +0.000113. On television, the corrected comparison vs. v27 is 0 wins, 5 ties and 4 losses across nine combinations. Every leave-one-task-out gap to general Ball was at least +0.010121.
+On exam, v28 scored 0.000240 below general Ball with a 99% interval [−0.005545, +0.005147]. Bidirectional Ball did better. Removing survey reverses the mean difference vs. v27 to +0.000113. The corrected `television` counts against v27 are 0 wins, 5 ties and 4 losses across 9 combinations. This correction leaves the task mean unchanged. Every leave-one-task-out gap to general Ball was at least +0.010121.
 
 Across H through M, v28 scored 1.235725 vs. 1.235913 for v27, a difference of −0.000188. Across 24 tasks there were 14 wins, 1 tie and 9 losses. The 99% interval from 50,000 task resamples was [−0.000571, +0.000131]. Against matched-margin direct KL the counts were 12 wins, 1 tie and 11 losses. General Ball won all 24 tasks. On all of N and O, v28 scored 1.504995 and 1.504152, slightly below v27 but above Ball at 1.371145 and 1.368961. N and O reuse sources and were excluded as eight additional independent tasks.
 
@@ -209,7 +207,6 @@ Actual movement occurred in 44,595 first steps and 44,090 second steps. Independ
 Minimum margin change on P vs. v22 through v25 was at least $-2.67\times10^{-15}$ and maximum increase vs. v25 about 0.990. The largest per-step outflow fraction stayed below 0.486361 and log movement below 0.693145 with zero retransmission. Recomputing in reverse order produced zero row-level loss differences. Across all seeds on fixed P inputs, seven C++ and Python downstream paths agreed in row NLL within $1.78\times10^{-15}$.
 
 The two-step label oracle scored 0.8081675. Lifting only the increase cap gave a margin-only floor of 0.6387092. These are oracle limits. A particular trained Ball could be beaten mathematically, but the available information did not identify the right moves.
-
 
 ### 3.4 Sensitivity to cumulative protection from v22 through v27
 
@@ -245,7 +242,7 @@ Across 110,592 predictions there were zero floor violations and the minimum nume
 
 ### Measurement scope
 
-We used 48 models from H, I, J and L where v19 could run on identical inputs, with downstream seed 201. This is separate from P scoring. From a resident encoded row to four probabilities, timing included invocation, shared attention, two tree ensembles, SVC, candidate and prior optimization, fallbacks and each downstream method. No predictions were retrieved by row number. Shared C++ outputs matched. The archived v19 backend uses Python and NumPy. Implementations differ in language and degree of C++ optimization.
+We used 48 models from H, I, J and L where v19 could run on identical inputs, with downstream seed 201. This is separate from P scoring. From a resident encoded row to four probabilities, timing included invocation, shared attention, two tree ensembles, SVC, candidate and prior optimization, fallbacks and each downstream method. No predictions were retrieved by row number. Shared C++ outputs matched. The archived v19 backend uses Python and NumPy. The C++ coverage differs across methods.
 
 Linux x86-64, AMD EPYC 9V74, GCC 14.2, one pinned CPU, C++17, O3, native instructions and floating-point contraction disabled. We corrected for branch sampling on H, I and J and used 32 requests per model on L. Methods rotated over the same 1,256 requests. Three final rounds gave 3,768 measurements per method and 30,144 across eight methods. Means and percentiles use model and branch weights.
 
@@ -274,14 +271,13 @@ Across 147,456 rows from H, I, J and L, v19 reached 1.299691 NLL. Archived v28 r
 
 On this timing cohort, direct KL scored 1.277027 and general Ball 1.229605. The historical advantage over direct KL did not replicate on P. Keep these results separate from the primary P and cumulative comparisons.
 
+## 5. Limitations and testable hypotheses
 
-## 5. Research assessment and hypotheses
+The experiments verify cumulative margin protection, per-step outflow limits and the ban on retransmission. The feedback interventions quantify how the first transfer changes the second. The v26 protection path and the alternative v27 outputs remain the reference implementations.
 
-The results worth retaining are cumulative per-competitor protection, two-step spending and retransmission checks, and interventions isolating how evidence from one transfer affects the next. The v26 protection path retained in v27 and other v27 probabilities remain available. These results do not justify replacing them.
+Two constraints limit the attainable improvement. First, a wrong winner cannot lose probability. General Ball can reduce that probability. Second, with fixed donor and recipient totals, a single scalar reproduces the four-class coupling. An experiment with a better error estimator would need to supply it to the direct KL and Ball controls to separate estimation gains from transport gains.
 
-Two bottlenecks differ. A wrong winner cannot lose probability, leaving fewer actions than general Ball. Under matched constraints the coupling among four outputs reduces to one scalar. If a new estimator detects more errors, direct KL and Ball must receive that signal too. Its gains cannot be credited to redistribution.
-
-### 5.1 Estimate winner overconfidence cost before moving
+### 5.1 Break-even condition for increasing winner probability
 
 Let $p_j$ be the current winner probability, $x_j>p_j$ the candidate and $a$ the conditional probability that the winner is correct. For conditional competitor log-score improvement $D$, the actual expected gain from switching is
 
@@ -297,21 +293,21 @@ D > \log\frac{1-p_j}{1-x_j}
 -\frac{a}{1-a}\log\frac{x_j}{p_j}.
 $$
 
-Future work can cross-fit by training group to estimate $D$ and $a$ separately for each candidate and abstain on uncertain moves. This could mitigate error costs while preserving margins. Give the same estimator to general Ball and direct controls. The present study does not establish its superiority.
+One candidate policy estimates $D$ and $a$ by cross-fitting across training groups and leaves the prediction unchanged when the estimated gain is uncertain. A comparison against general Ball and direct correction would use the same estimates for all methods. This policy has yet to be evaluated.
 
-### 5.2 Test whether coupling retains useful information
+### 5.2 Downstream sensitivity to coupling
 
-First ask whether two assignments with identical donor and recipient totals produce different subsequent observations. For example, combine source-specific states received from evidence tokens with queries in the next layer. Measure coupling freedom before aggregation to four outputs and the change in next-layer loss. Train controls with equal node memory and direct interactions of equal size. Reject a distinct transport advantage if rewiring leaves downstream loss unchanged or a direct formula reproduces it at the same cost. This extends the state propagation tested in v20.
+A test of the state propagation introduced in v20 would compare two assignments with identical donor and recipient totals. At the next layer, each recipient could combine source-specific states with its query before aggregation. The comparison would measure the remaining degrees of freedom and the change in downstream loss against a direct interaction model with the same memory and compute budget. Unchanged loss after rewiring or exact reconstruction at equal cost would rule out a distinct benefit in that test.
 
-### 5.3 Entry requirements for the latency goal
+### 5.3 Latency budget
 
-The 100× target allows 3.036 µs for both stages combined. Time the shared front end independently first. Priorities are exact early termination for prior optimization, fused native tree and SVC calls and skipping work only when it cannot alter decisions. Measure cross-request caching and batching separately from independent batch-one inference. A learned approximate front end defines a new model. Rerun v19 and all redistribution controls with the same front end.
+A 100× speedup permits 3.036 µs for both stages combined. Candidate savings include exact early termination in the prior optimizer, a single native call for tree and SVC inference, and omission of operations that cannot change the decision. Batching and reuse across requests fall outside the independent single-row benchmark. A learned front end would require a new comparison with v19 and all controls using that same front end.
 
-## 6. Evidence locations
+## 6. Experiment records
 
 - Historical v27 derivations, `theory/diagnostic_macro.csv` and `theory/lp_checks.csv` recorded the bounds. The final KL cost for new O groups in Section 1 rounds $0.09459352-0.09170001=0.00289351$.
 - Historical split and replication records include `fresh/README.md`, `fresh/group_audit.csv`, `summary/replay.csv` and `summary/P_repeat.csv`. See the public [group audit](../results/groups.csv).
 - Original primary comparisons used `summary/P_pairs.csv`, `summary/history24.csv` and `summary/seed_scores.csv`. Raw losses were in `relay/P` and `results/P` with decompositions in `summary/P_decomposition.csv` and `summary/relay.csv`. Public tables include [P comparisons](../results/c_P.csv) and [historical results](../results/c_history.csv).
 - Cumulative replay originally used `envelope.py`, `envelope_scores.csv`, `envelope_audit.csv` and `envelope_raw.npz`. See the [aggregate table](../results/c_cumulative.csv).
 - Historical timing files were `full/times.csv`, `full/raw`, `full/common_guard`, `full/deployment.csv` and `full/fresh_check.csv`. The historical speed guide covered only compact and shared paths. See [timing results](../results/c_timing.csv).
-- See the [archive guide](Archive.md) for the retained replay procedures. Findings rely on project derivations and measurements without claiming priority over all prior work.
+- The [archive guide](Archive.md) lists the retained replication procedures. The comparisons cover the methods evaluated here and do not establish priority over earlier work.

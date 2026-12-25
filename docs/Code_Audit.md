@@ -1,6 +1,6 @@
-# RDT v0.1a, v0.1b and v0.1c efficiency and reproducibility audit
+# RDT v0.1a–v0.1c reproducibility and runtime audit
 
-The comparison used the preceding package after common modules were consolidated. All 108 inputs and 72 models across H through P stayed fixed. Comparing each execution path to its own predecessor gave exact matches for 5,009,472 four-class vectors on each of the refit and frozen paths.
+We compared the refit and frozen paths against their counterparts in the preceding build using the same 108 inputs and 72 models from H through P. All 5,009,472 four-class probability vectors matched exactly on each path.
 
 ## 1. Cost by operation
 
@@ -18,7 +18,7 @@ More workers trade memory for elapsed time. Excluding compilation, median peak s
 
 For one frozen worker, peak RSS fell from 85.8 to 34.6 MiB excluding compilation. Including the compiler, it rose from 94.2 to 101.0 MiB. Reuse a single build when repeating checks.
 
-## 2. Time by component
+## 2. Stage P timing breakdown
 
 Timed the same 12 P inputs, excluding compilation and module preloading. Values are medians of three alternating pairs. Each share is the median of within-trial fractions.
 
@@ -46,7 +46,6 @@ Time spent on c fell 79.5%. Expert computation, including CatBoost training, bec
 
 For each of the 24 tasks in H through M, we used the first training seed. Single-row calls took every third row out of 3,072 for each of three downstream seeds. Batches used all 3,072 rows and all seeds together. Each of nine trials alternated the order for 73,728 calls and 73,728 batched rows. Single-row timings cover the inner C++ loop. Batch timings include Python conversion, preparation and checks. Both exclude file reads, compilation, upstream models and feature generation. Output counts differ, so dividing the rows would give a misleading speedup. The results establish neither 100× end-to-end speed over v19 nor GPU performance.
 
-
 ## 4. Implementation and mathematical invariants
 
 | Area | Implementation change | Conditions preserved |
@@ -60,7 +59,7 @@ For each of the 24 tasks in H through M, we used the first training seed. Single
 | Parallel execution | `common/execution.py` groups shared training prefixes, assigns independent groups to processes and returns compact checks to the parent. | Sequential by default. Numerical libraries and CatBoost use one thread per process. |
 | Check | Validate array lengths, split indices, input dimensions, finiteness and probabilities at the Python/C++ boundary. Errors remain active in optimized Python. | Direct C callers supply correctly sized buffers and validated coefficients. |
 
-### A bug in tie handling
+### Tied reference probabilities
 
 With reference (0.4, 0.4, 0.1, 0.1) and proposal (0.3, 0.4, 0.2, 0.1), the old Python winner-preserving path treated both maxima as winners and returned mass 1.7. NumPy and C++ now select the first maximum. Tests cover two-, three- and four-way ties and a first maximum in the second column. Archived evaluation probabilities remained unchanged.
 
@@ -76,7 +75,7 @@ With reference (0.4, 0.4, 0.1, 0.1) and proposal (0.3, 0.4, 0.2, 0.1), the old P
 | Reconstruction | Compared coefficients, experts, mixtures and policies for 72 models. Absolute tolerance was 10⁻¹² for params, flow and mix, zero elsewhere. |
 | Projection and invalid inputs | Maximum first-order improvement below 3.98 × 10⁻¹⁶ across 4,096 KL projections. Truncated trees, invalid indices and NaNs were rejected. Processing 65 rows together matched splits of 1, 31 and 33 rows. |
 
-Output comparisons matched each implementation to its predecessor. Small Python/C++ candidate differences reflect floating-point order. The checks measure reproducibility. They do not measure superiority on new data.
+The equivalence test compares each implementation against its previous version on the archived inputs. Differences in floating-point evaluation order account for the small discrepancies between Python and C++ candidate scores. The test measures reproducibility on those inputs.
 
 ## 6. Replication and reuse
 

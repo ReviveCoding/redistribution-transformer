@@ -1,18 +1,18 @@
-# Separate tests of three claims about RDT v0.1a (v26)
+# RDT v0.1a (v26) | Calibration, margin protection and transfer paths
 
-December 24, 2026 · Additional evaluation N · Original coefficients and margin constraints retained
+December 24, 2026 · Evaluation N · Fixed v26 coefficients and margin constraints
 
-## Summary
+## Primary comparisons
 
-The clearest contribution of v26 is a proof of feasible transport and its limits under protection constraints. None of the three performance claims met its adoption criterion on new rows. The reasons differ for standard calibration, matched constraints and the value of explicit transport.
+The three tests use the same evaluation rows. Q1 compares v26 with standard calibrators, Q2 holds the margin constraints fixed, and Q3 measures sensitivity to the transfer path. None met the prespecified criterion for a performance advantage.
 
-| Research question | Key finding | Verdict |
+| Comparison | Result | Interpretation |
 |---|---|---|
-| 1. Does it outperform standard probability calibration? | v26 1.506213, temperature scaling 1.045104, validation-selected calibrator 1.036984 | Standard calibration significantly better |
-| 2. Does redistribution help under the same protection constraints? | v26 minus direct KL projection, NLL +0.00002888, 99% interval [−0.00012975, +0.00018247] | No established advantage |
-| 3. Does transport produce gains that direct computation cannot reproduce? | Changing donor and recipient connections altered 10,378 predictions. A direct formula reproduced final state-dependent probabilities within $6.94\times10^{-16}$. | Path sensitivity confirmed. No independent NLL gain established. |
+| Q1. Standard calibration | v26 1.506213, temperature scaling 1.045104, validation-selected calibrator 1.036984 | Standard calibration significantly better |
+| Q2. Matched margins | v26 minus direct KL projection, NLL +0.00002888, 99% interval [−0.00012975, +0.00018247] | No established advantage |
+| Q3. Explicit transport vs. a direct calculation | Changing donor and recipient connections altered 10,378 predictions. A direct formula reproduced final state-dependent probabilities within $6.94\times10^{-16}$. | Path sensitivity confirmed. No independent NLL gain established. |
 
-The strongest result concerns standard calibration. Even an oracle with unlimited transport and computation cannot bring the N mean below 1.175923 if it preserves every v25 winner margin. Temperature scaling reached 1.045104. This conclusion conditions on the sample, reference probabilities and task weights. General Ball scored 1.376236, so the argument leaves improvement over Ball possible.
+Under the v25 margins, the mean NLL on N is bounded below by 1.175923, even with known labels and unlimited computation. Temperature scaling achieved 1.045104. This bound applies to the observed rows, reference probabilities and task weights. The general Ball score of 1.376236 lies above the bound, so the same argument cannot rule out an improvement over Ball.
 
 ## 1. Evaluation design
 
@@ -27,7 +27,7 @@ We used M to reproduce results and check code. N sampled remaining groups from t
 | Call volume | [fpp3 bank_calls](https://vincentarelbundock.github.io/Rdatasets/doc/fpp3/bank_calls.html) | 3,072 | 108 UTC dates | 35 consecutive seven-day blocks |
 | Case counts | [dslabs us_contagious_diseases](https://vincentarelbundock.github.io/Rdatasets/doc/dslabs/us_contagious_diseases.html) | 3,072 | 1,555 US state-years | 51 states or districts |
 
-N contains 12,288 new source rows in 5,538 groups. Three base models crossed with three downstream initializations yielded 9 combinations per task, 36 total and 110,592 repeated outputs. The independent sample size is smaller. Group definitions follow the earlier study. Age has no person identifier to detect repeated individuals. Random dates measure interpolation and case counts include positive observations only. All four targets use four classes defined by training quartiles. Language models and GPU throughput fall outside this experiment.
+N contains 12,288 new source rows in 5,538 groups. Three base models crossed with three downstream initializations yielded 9 combinations per task, 36 total and 110,592 repeated outputs. The independent sample size is smaller. Group definitions follow the earlier study. Age has no person identifier to detect repeated individuals. Random dates measure interpolation and case counts include positive observations only. All four targets use four classes defined by training quartiles. This evaluation covers tabular classification only. It includes no sequence-prediction or GPU benchmark.
 
 Reconstructing the original seeds and rows gave maximum development errors below $1.65\times10^{-13}$ for reference and teacher predictions. The first 600 rows matched the archived values exactly. We froze predictions and margins from v22 through v25 before attaching N labels. Downstream fitting accessed only the first 600 labels, fitting on 300 and selecting on the next 300. Earlier layers share some development data. No coefficient was chosen on N.
 
@@ -78,7 +78,7 @@ Temperature scaling lowered NLL by 30.61% vs. A with zero top-class changes. How
 
 Call volume explained 95.9% of the gap between A and temperature scaling. Even after removing that task, the difference was +0.025416 [approximately +0.018576, +0.032308]. Overconfidence could be reduced without changing the top class.
 
-### How much of the result follows from the mathematical limit?
+### Margin-imposed lower bound on NLL
 
 Consider original probabilities $p$, winner $j$, label $y$ and new probabilities $P$. For a true label among competitors, margin protection requires $P_j/P_y\ge p_j/p_y$. Since $P_j+P_y\le1$,
 
@@ -108,8 +108,7 @@ Even the first floor exceeded temperature scaling by +0.130819. The grouped 99% 
 
 Relaxing each original margin by at most $\epsilon$ gives the optimistic mean bound $\mathbb E[1_{y\ne j}\log(1+e^{-\epsilon}p_j/p_y)]$. It equals temperature scaling at $\epsilon$ of about 0.382. A competitor-to-winner ratio increase of up to 1.465× is necessary. We did not apply that relaxation, and the condition alone cannot guarantee a learned improvement.
 
-
-## 3. Does redistribution help with matched protection?
+## 3. Redistribution under matched margin constraints
 
 ### Controlled conditions
 
@@ -141,7 +140,7 @@ All 9 individual protected calibrators without extra blending had higher NLL tha
 
 Even with A’s estimator and blend held fixed, differences of +0.00001059 vs. direct projection, −0.00002731 vs. local and +0.00005147 vs. marginBall all had 99% intervals crossing zero. Reoptimized winner-only cappedBase gave −0.00012945 [−0.00063390, +0.00043609].
 
-### Where conditional gains disappear
+### Offset between winner and competitor loss
 
 With $I=1[y=j]$ and $h=p_j$, per-row NLL decomposes into binary winner loss and the conditional competitor contribution on mistakes.
 
@@ -160,9 +159,9 @@ Set the last term to zero for a correct winner and compute its denominator direc
 
 The competitor distribution improved again, but increasing winner probability erased the gain. The competitor contribution divides by all rows rather than only mistakes. We resampled row sums directly to compute intervals.
 
-## 4. Does transport have an independent benefit?
+## 4. Contribution of the transfer path
 
-### 4.1 Two direct replacements
+### 4.1 Direct endpoint and gate calculations
 
 A chooses its target $x$ before transport. The final two-step result $p+\beta(x-p)$ can be returned directly. Tests covered the same-coefficient formula and an independently reoptimized twin.
 
@@ -230,9 +229,9 @@ We applied the inverse temperature estimated on the first 300 v25 rows to every 
 
 On N, A minus v25 was −0.00158272 [−0.00196812, −0.00120498]. The difference vs. direct projection at the same temperature was +0.00008218 [−0.00004342, +0.00020358]. Reducing overconfidence exposed downstream gains without establishing that transport was necessary. Coarser grouping preserved both conclusions.
 
-Keep full-margin experiments separate from winner-only calibration. The former test protection and efficiency, the latter calibration quality. To isolate the path, use both direct formulas and interventions preserving donor and recipient totals. The results did not warrant adoption of the three claims or replacement of v26.
+Full-margin and winner-only comparisons estimate different effects. The first measures performance within a fixed protection region. The second allows calibration to reduce margins. The direct formulas test whether the endpoint can be reproduced without the transfer matrix. The rewiring intervention holds donor and recipient totals fixed to isolate path effects. No comparison justified replacing v26.
 
-## 6. Evidence and replication
+## 6. Replication records and references
 
 Q1, Q2 and Q3 in the [results](../results/a_tests.csv) identify designated controls. Others are supplementary. The original archive included statistical and row-level paths, code, evaluation inputs, coefficients, search traces, donor interventions and rerun hashes. The public package contains aggregate tables.
 

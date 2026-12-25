@@ -1,8 +1,8 @@
-# Runtime optimization for RDT v0.1a, v0.1b and v0.1c
+# RDT v0.1a–v0.1c runtime benchmarks
 
-The comparison used version 2 of the preceding research archive with SHA-256 `aaf02e517c394cd460562d6e3a157ef4b529532d22cf9dc0fe83430609f36002`. The optimization preserved the data, models, reports and results. Both implementations use four classes, three downstream seeds, 300 training rows and 300 validation rows.
+The benchmark compares two implementations on the same four-class data, using three downstream seeds and 300 rows each for training and validation. Both use the same models and reference scores. The baseline is research archive version 2 (SHA-256 `aaf02e517c394cd460562d6e3a157ef4b529532d22cf9dc0fe83430609f36002`).
 
-## Reproduction with the full research archive
+## Replication with the full [experiment archive](Archive.md)
 
 ```bash
 sha256sum --quiet -c SHA256SUMS
@@ -16,7 +16,7 @@ bash verify.sh --jobs auto --memory-mib 112 --frozen
 
 Omit `--expert-cache` for independent training. The `--suite` mode shares trees only within groups. To retrain in separate processes, run `bash verify.sh`, `bash verify.sh --rebuild` and `bash verify.sh --grid` in sequence. Add `--no-cache` before the mode to disable build reuse as well.
 
-## 1. Equivalence to the original
+## 1. Numerical equivalence
 
 | Component | Test result |
 |---|---|
@@ -43,7 +43,7 @@ Among 432 stored mixture coefficients, 116 differed on reconstruction by at most
 
 Both `Frozen.evaluate` calls used the same inputs after one model preparation. We chose the first training seed for each of 24 tasks in H through M, with 128 single rows and 3,072 batch rows per task. Nine trials alternated order, each covering 3,072 calls and 73,728 batch rows. Timing included input validation, array conversion, C++ invocation and six raw output blocks. It excluded file reads, initial preparation, cumulative P post-processing and upstream inference. The single-row ratio applies to this Python call.
 
-### Commands and integrated checks
+### Command timings and integrated checks
 
 | Operation | Original | After | Time saved |
 |---|---:|---:|---:|
@@ -64,7 +64,7 @@ The final two rows sum the original refit, rebuild and full grid checks per tria
 - With an empty cache all 710 models trained and were saved. The first run including writes took 15.377 s. The next suite reused all 710 but still ran residual fitting, mixing, selection and reconstruction checks. Models occupied 38.0 MiB.
 - For CatBoost training and tree inference alone on the 12 P inputs, the median total across three trials fell from 4.357 s to 3.817 s. All 36 pairs produced identical outputs.
 
-### Requesting one output
+### Single-output requests
 
 | Output | Original full calculation then selection | Optimized selective calculation | Time saved |
 |---|---:|---:|---:|
@@ -105,4 +105,4 @@ The optimization retained the maximin criterion for a, three b constraints, two-
 - Linux x86-64, AMD EPYC 9V74, Python 3.12.16, GCC 14.2.0 and libraries pinned in `requirements.txt`. Builds used `-ffp-contract=off`. Single-row and individual outputs ran on one logical CPU. Speed ratios are observations under varying background load.
 - In [run records](../results/efficiency/runtime_runs.csv), `paired` alternates versions, `default` refits, `shell` runs the frozen command and `frozen` uses a prebuilt library. `timeold` and `timenew` cover all stages, with `refit`, `rebuild`, `grid` and `suite` precompiled. `prime` is the first run. `hit` and `hot_refit` reuse training caches. `finish` covers additional checks. `bounded` and `compact` use auto mode at 512 and 112 MiB. `nocache` includes compilation without cache reuse. NLL error cells are blank for reconstruction and candidate checks.
 - In [single-row and batch averages](../results/efficiency/runtime_calls.csv), [output comparisons](../results/efficiency/runtime_outputs.csv) and [CatBoost comparisons](../results/efficiency/runtime_trees.csv), `old` and `new` identify the two implementations. `cpu` records process CPU time.
-- These experiments cover reproducibility and implementation costs. They do not evaluate new tasks, GPU performance or full service latency against v19.
+- The measurements cover CPU execution on archived inputs. They exclude GPU inference and full service latency against v19. Predictive performance on new tasks requires a separate evaluation.

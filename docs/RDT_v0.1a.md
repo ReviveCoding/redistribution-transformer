@@ -1,14 +1,12 @@
-# RDT v0.1a (v26) | Probability redistribution with protected margins
+# RDT v0.1a (v26) | Minimum-mass transport under margin constraints
 
-This report retains the original experiment identifiers and paths. See the [current guide](../README.md) for the public scope and [archive instructions](Archive.md) for replication.
+[Methods](../README.md) · [Experiment archive](Archive.md) · [Follow-up tests](RDT_v0.1a_Tests.md)
 
-## Study scope
+December 24, 2026 · Evaluation M · Single-row CPU inference · Decision rules in the archived `protocol.md`
 
-December 24, 2026 · Four-class probability redistribution and single CPU requests · Decision rules recorded in `protocol.md`
+## 1. Main results
 
-## 1. Findings and adoption decision
-
-v26 jointly optimizes the probabilities of three competitors and moves only the minimum required mass in two transfers. On the new M evaluation it preserved all existing winner margins. The conditional competitor distribution improved, but total NLL did not establish superiority to general Ball or the reoptimized model without redistribution. The single-row implementation eliminated the loss from skipping an earlier optimization within numerical tolerance. Full latency fell short of the 100× goal.
+v26 sets a joint target for the three competing classes and reaches it in two transfers with minimum total mass. All reference margins held on M. Better allocation among competitors did not yield lower overall NLL than general Ball or the full set of reoptimized controls. Restoring the optimization omitted by the earlier shortcut eliminated the additional deployment loss within numerical tolerance. The full inference path fell short of the 100× target.
 
 | Claim tested | Observation | Verdict |
 |---|---|---|
@@ -20,11 +18,11 @@ v26 jointly optimizes the probabilities of three competitors and moves only the 
 | Same deployment formula for v26 before and after acceleration | Maximum absolute row difference below $3.42\times10^{-10}$ over 147,456 cases | Numerical equivalence passed |
 | Full single-row speed with the same C++ input processing as v19 | Mean 11.39× on H, I, J and 6.14× on L. With prior acceleration also available to v19, 3.39× and 2.58×. | Below 100× |
 
-Even an oracle pays for preserving margins. On call volume, removing transport count and radius limits and providing the true label still leaves a mean NLL floor of 2.816285. General Ball reached 2.495377. All 9 seed combinations satisfy this inequality. The lower bound across M is 1.183528. The impossibility result applies to call volume and leaves the four-task mean open.
+On call volume, preserving the margins sets a mean NLL floor of 2.816285 even with known labels, unlimited transfers and no radius constraint. General Ball reached 2.495377. All 9 seed combinations satisfy this inequality. The lower bound across M is 1.183528. The impossibility result applies to call volume and leaves the four-task mean open.
 
-The original decision retained the implementations through v25. v26 is useful when all margins and minimum movement matter. Neither total NLL nor a 100× speedup justified replacing the default model. The experiment concerns small four-class calibration tasks. It makes no claims about language model token NLL, training time or GPU throughput.
+The deployment baseline remained v25. The v26 guarantee concerns margin preservation and minimum mass moved. The NLL and 100× latency criteria for deployment were unmet. The measurements cover four-class calibration and CPU inference only. They exclude sequence prediction, training time and GPU throughput.
 
-## 2. Why the gains from v25 were offset
+## 2. Decomposition of the v25 loss difference
 
 ### Exact decomposition
 
@@ -64,7 +62,7 @@ Historical evidence appears in `results/L_v25.csv`, `results/L_v25_detail.csv`, 
 
 ## 3. Design of v26
 
-### 3.1 Joint targets for three competitors with identical information
+### 3.1 Joint estimation of competitor probabilities
 
 From here, $p$ is the reference through v25, $q$ the baseline correction, $t_0$ the teacher distribution, $z$ the previous logits and $X$ the common C++ input. v26 exposes $X$ downstream to every comparator. The design includes $X, |X|, (|X|-1)_+$ and $q,t_0,\operatorname{softmax}(z)$, centered logs, $q-t_0$ and an intercept, giving $29+3d$ dimensions. The historical `basis` in `design26.py` specifies rounding and scaling.
 
@@ -162,13 +160,13 @@ Denote first and second node states by $U,V$ and initialize with $U=t_0,\ V=t_0^
 
 Design A fixes the target $x$ first, so computing $x$ directly yields identical NLL. On M, an independently reoptimized twin with no transport matrix differed by less than $3.56\times10^{-15}$ in maximum per-row NLL. Target selection cannot be attributed to transport itself.
 
-### 3.4 Using transported states in the actual decision
+### 3.4 State-dependent transfer size
 
 Design C uses imported mass $I_i=(m_i-K_i)_+$ at first-step recipients. It computes $D=\sum I_i(U_i-t_{0,i})^2,\ S=\sum I_i(V_i-U_i^2)_+$ and scales the second transfer by $(1-D/\max(10^{-30},D+S))^4$. First-step states directly change the next movement. A multiplier in [0,1] preserves monotonicity, margins and minimum movement on the segment. The endpoint changes, so the original minimax optimum no longer applies. Design B fixes the Ball estimator and blend first, then returns its output to the protected region. Both are supplementary.
 
 ## 4. Evaluation
 
-### Data and decisions made in advance
+### Data and prespecified comparisons
 
 The 20 earlier tasks in H, I, J, K and L supported development and regression checks. M used four new sources. Quantiles from 512 training-only rows defined four target bins. For each base seed 2601, 2602 and 2603 we assigned 512 memory rows, 384 calibration rows, 300 downstream fits and 300 selection rows. Downstream initializations were 201, 202 and 203. All nine combinations used the same 3,072 evaluation rows per task. There were 12,288 source rows, 4,130 groups and 110,592 repeated outputs.
 
@@ -208,7 +206,7 @@ Primary comparisons subtract Ball, base, local, direct and v25 NLL from v26. We 
 
 ## 5. Overall NLL and the contribution of redistribution
 
-### Primary M decision
+### Primary comparisons on M
 
 Lower natural-log loss is better. Differences subtract each comparator from v26. Wins and losses are descriptive. A model-level mean difference smaller than $10^{-13}$ in magnitude counts as a tie. These repetitions are dependent.
 
@@ -270,7 +268,7 @@ In B, taking the general Ball estimator and solving with both distributions gave
 
 Point estimates favored v26 against base in all six sets and favored general Ball in all six. The first five supported development, so these are not six independent experiments. Updating the starting point, shared features and downstream fit changed general Ball on L from 1.137393 to 1.131212. The old record remains intact.
 
-## 6. Limits even with known labels
+## 6. Oracle bounds
 
 Two post-evaluation lower bounds separate the cost of historical margins from the limitations of the algorithm. Only the diagnostic used labels as oracle inputs. Prediction and policy selection never did.
 
@@ -312,7 +310,7 @@ Allowing a relaxation of at most $\epsilon$, we solved for the point where $\mat
 
 For each v26 output define $d=\operatorname{center}(\log(P/p))$. Then $\operatorname{softmax}(\log p+d)=P$ and $\|d\|_2\le2\log2$. General Ball contains these outputs given enough compute and expressive capacity to reproduce the policy. Under those conditions no uniform strict risk advantage over optimal Ball is possible. Finite samples, estimators and optimization procedures can still favor one generalization pattern.
 
-The experimental general Ball did not globally optimize NLL over directions, yet won the four-task mean. A two-step floor below Ball on M does not establish that an observable policy can attain it. Future tests must separate effects on the next layer from direct twin calculations.
+General Ball achieved the lowest four-task mean in the primary comparison without a global search over directions. The two-step oracle bound on M falls below the observed Ball score, but the oracle uses labels unavailable at inference. Testing whether transport changes downstream predictions requires a direct endpoint control such as `twin`.
 
 ## 7. Numerical verification and C++ implementation
 
@@ -396,14 +394,14 @@ Accelerated v26 minus v19 shared was −0.023164 [−0.026049, −0.020088] on H
 
 Deployment and offline v26 differ in slack and input arithmetic. Deployment NLL exceeded offline NLL by +0.00001450 [approximately +0.00001286, +0.00001613]. The evidence supports no additional loss within tolerance when accelerating the deployment reference. Exact offline equivalence and nonincreasing loss on every row remain unproven.
 
-## 9. Reproducibility and next decisions
+## 9. Reproducibility and limits
 
 We assembled only retained files in a separate directory and rebuilt the required C++ dependencies. Four models from H, I, J and L verified shared computation and both v19 paths. We refit on saved M inputs and repeated selection, scoring, statistics and C++ checks. All 1,440 arrays in 87 files listed in `repeat26.csv` and corresponding CSV records matched. This tested replication on the same data.
 
-Three findings guide the next design.
+### Constraints on further comparisons
 
-1. Check the call volume floor before assuming a win under unchanged margins. A four-task improvement must offset the structural loss here with gains elsewhere.
-2. Use direct projection and twin as primary controls. Test whether the transport path leaves independently predictive information for the next layer. Design C did not meet this criterion.
-3. Reduce both common and branch-specific costs. Retest 100× with identical C++ front ends on identical requests and report the comparison with a shared accelerated prior as well.
+- The call-volume floor rules out a win on that task with unchanged margins. To improve the four-task mean, gains elsewhere would have to offset this deficit.
+- Direct projection and `twin` isolate the predictive value of the transfer path. The state passed by design C showed no independent gain against those controls.
+- The 100× target requires lower costs in both shared and method-specific operations. The v19 comparison uses identical requests and C++ input processing. The second timing comparison also shares the accelerated prior.
 
-The historical guide recorded reproduction and file locations. The original `main` and `secondary` directories held statistics, `speed` held row comparisons, `front` held numerical counterexamples, `prior` held earlier corrections and `new` held sources and split checks.
+The original archive grouped statistics in `main` and `secondary`, row comparisons in `speed`, numerical counterexamples in `front`, earlier corrections in `prior`, and source and split checks in `new`.
