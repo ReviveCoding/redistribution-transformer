@@ -1,0 +1,24 @@
+# Local research inputs and fitted models
+/inputs/
+/common/labels/
+/common/prefix/
+/common/models/
+*.npz
+*.npy
+*.cbm
+*.zip
+*.tar.gz
+
+# Local development
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.dll
+*.dylib
+*.o
+.pytest_cache/
+catboost_info/
+.DS_Store
