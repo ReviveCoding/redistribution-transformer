@@ -1,0 +1,25 @@
+name: Publish verified model
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/model-release.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'ReviveCoding/redistribution-transformer' && github.event.created == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Check model identity and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/git/blobs/c63dc818efc860753f03f7f6ea8164d204c92f51" > rdt-models.zip
+          echo "5eb5798f1383969ad8a03bf3524a9134aadca1e3bd6b953aee6370e3cf2ecbaf  rdt-models.zip" | sha256sum -c -
+          echo "5eb5798f1383969ad8a03bf3524a9134aadca1e3bd6b953aee6370e3cf2ecbaf  rdt-models.zip" > SHA256SUMS
+          gh release create weights-v0.1.0 rdt-models.zip SHA256SUMS  --target "$GITHUB_SHA" --title "RDT v0.1 frozen models for stages H through P" --notes-file docs/WeightRelease.md
