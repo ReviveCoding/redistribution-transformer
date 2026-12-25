@@ -1,6 +1,6 @@
 # Redistribution Transformer (RDT)
 
-[Technical report (PDF)](docs/RDT_Technical_Report.pdf) · [LaTeX source](docs/RDT_Technical_Report.tex) · [Quickstart](#quickstart) · [Prediction results](#stage-o-results) · [Margin bounds](#winner-and-margin-constraints) · [Redistribution](#stage-p-results) · [CPU timings](#cpu-performance) · [Release v0.1.0](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0)
+[Research brief (PDF)](docs/RDT_Research_Brief.pdf) · [Technical report (PDF)](docs/RDT_Technical_Report.pdf) · [LaTeX source](docs/RDT_Technical_Report.tex) · [Quickstart](#quickstart) · [Prediction results](#stage-o-results) · [Margin bounds](#winner-and-margin-constraints) · [Redistribution](#stage-p-results) · [CPU timings](#cpu-performance) · [Release v0.1.0](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0)
 
 RDT adjusts the probabilities of a four-class classifier. The Python and C++17 implementations let the correction change the predicted class, keep the winner fixed, or preserve its lead over each competitor.
 
@@ -48,6 +48,8 @@ The primary analysis used 3,660 observations in 2,841 new groups across three ta
 ### Keeping the original decision
 
 The ensemble combines predictions from a teacher, tree models and a residual model with a uniform distribution. Projecting that mixture with `b_winner` preserved the top class in all 32,940 predictions. At least one margin shrank in 31,783 of them.
+
+The [one-page research brief](docs/RDT_Research_Brief.pdf) compares two rules applied to the same fitted ensemble. Both kept every predicted label. Mean NLL was 1.036079 for `b_winner` and 1.141174 for `b_strict`, a 9.21% reduction relative to the strict rule. The strict rule prevented every margin from shrinking, capped its growth and blended the constrained forecast with the original probabilities.
 
 | Baseline | NLL reduction | Paired 99% interval for NLL difference (RDT minus baseline) |
 |---|---:|---:|
