@@ -1,4 +1,4 @@
-"""Shared four-class geometry, feature map and transport machinery."""
+"""Four-class probability projections, residual fitting and mass transfers."""
 
 from dataclasses import dataclass
 import numpy as np
@@ -19,39 +19,41 @@ def center(x):
 
 
 def winner(p):
-    """First maximum, identical to NumPy argmax and C++ max_element."""
+    """Return a mask with one true entry per row, breaking ties by column order."""
     return np.arange(4) == np.argmax(p, axis=1)[:, None]
 
 
 def bridge(a, p, win):
-    # Minimum relative entropy D(a||x) subject to x_i<=c_i*x_j.
+    """Minimize KL(a || x) with x_i / x_j bounded by p_i / p_j for winner j."""
     if not (win.sum(axis=1) == 1).all():
         win = winner(win)
     c = p / p.max(-1, keepdims=True)
-    j = (a * win).sum(-1, keepdims=True)
-    A = a * (~win)
-    C = c * (~win)
-    h = j
+    top_mass = (a * win).sum(-1, keepdims=True)
+    others = a * (~win)
+    limits = c * (~win)
+    height = top_mass
     for _ in range(3):
-        m = A > C * h
-        h = (j + (A * m).sum(-1, keepdims=True)) / (1 + (C * m).sum(-1, keepdims=True))
-    return np.where(win, h, np.minimum(a, c * h))
+        active = others > limits * height
+        height = (top_mass + (others * active).sum(-1, keepdims=True)) / (
+            1 + (limits * active).sum(-1, keepdims=True)
+        )
+    return np.where(win, height, np.minimum(a, c * height))
 
 
 def bound(p, x):
-    d = center(lp(x) - lp(p))
-    g = np.maximum(1.0, np.linalg.norm(d, axis=1, keepdims=True) / (2.0 * np.log(2.0)))
-    return sm(lp(p) + d / g)
+    shift = center(lp(x) - lp(p))
+    scale = np.maximum(1.0, np.linalg.norm(shift, axis=1, keepdims=True) / (2.0 * np.log(2.0)))
+    return sm(lp(p) + shift / scale)
 
 
 def basis(x, q, t, z):
     n, d = x.shape
     design = np.empty((n, 3 * d + 29), dtype=np.float64)
     design[:, 0] = 1.0
-    X = design[:, 1 : 1 + d]
-    X[:] = np.asarray(x, dtype=np.float32)
+    raw = design[:, 1 : 1 + d]
+    raw[:] = np.asarray(x, dtype=np.float32)
     magnitude = design[:, 1 + d : 1 + 2 * d]
-    np.abs(X, out=magnitude)
+    np.abs(raw, out=magnitude)
     excess = design[:, 1 + 2 * d : 1 + 3 * d]
     np.subtract(magnitude, 1.0, out=excess)
     np.maximum(excess, 0.0, out=excess)
@@ -78,22 +80,23 @@ def prepare(d):
 
 
 def fit(X, t, y, r):
-    # Bounded multiclass Hessian: diag(p)-pp' <= I/2.
-    A = X[:TRAIN]
-    W = np.zeros((A.shape[1], 4))
-    H = 0.5 * A.T @ A + TRAIN * r * np.eye(len(W))
-    Y = np.eye(4)[y[:TRAIN]]
-    o = lp(t[:TRAIN])
-    D = np.linalg.solve(H, A.T)
+    # The softmax Hessian is bounded above by I/2, so all iterations share one solve.
+    design = X[:TRAIN]
+    weights = np.zeros((design.shape[1], 4))
+    curvature = 0.5 * design.T @ design + TRAIN * r * np.eye(len(weights))
+    targets = np.eye(4)[y[:TRAIN]]
+    offset = lp(t[:TRAIN])
+    solver = np.linalg.solve(curvature, design.T)
     for _ in range(12):
-        logits = A @ W
-        W = D @ (0.5 * logits + Y - sm(o + logits))
-    return W
+        logits = design @ weights
+        weights = solver @ (0.5 * logits + targets - sm(offset + logits))
+    return weights
 
 
 def joint(p, c, win):
-    # Exact finite breakpoints for sum_i clip(c_i,lambda*p_i/4,lambda*p_i) with winner fixed at lambda*p_j.
-    # Safeguard by evaluating all breakpoints if a fixed-active-set pass crosses a kink.
+    """Project c onto the reference margin intervals by minimizing KL(c || x)."""
+    # At scale lam, the winner takes lam*p_j. Each other class is clipped
+    # to [lam*p_i/4, lam*p_i]. The row sum determines lam.
     v = np.where(win, 0.0, c)
     lower = np.where(win, p, p * 0.25)
     lam = np.ones_like(p[:, :1])
@@ -101,118 +104,130 @@ def joint(p, c, win):
         hi = v > p * lam
         lo = v < lower * lam
         slope = np.where(hi, p, np.where(lo, lower, 0.0)).sum(1, keepdims=True)
-        cons = np.where(hi | lo, 0.0, v).sum(1, keepdims=True)
-        lam = (1.0 - cons) / slope
+        fixed = np.where(hi | lo, 0.0, v).sum(1, keepdims=True)
+        lam = (1.0 - fixed) / slope
         lam = np.clip(lam, 1.0, 4.0)
     z = np.minimum(p * lam, np.maximum(v, lower * lam))
-    bad = abs(z.sum(1) - 1.0) > 2.0e-13
-    if bad.any():
-        P = p[bad]
-        A = v[bad]
-        L = lower[bad]
-        b = np.sort(
-            np.clip(np.c_[A / P, A / L, np.ones(len(A)), 4 * np.ones(len(A))], 1.0, 4.0), axis=1
+    unresolved = abs(z.sum(1) - 1.0) > 2.0e-13
+    # A change of active bounds can skip a knot. Locate the root between sorted knots.
+    if unresolved.any():
+        upper = p[unresolved]
+        target = v[unresolved]
+        floor = lower[unresolved]
+        knots = np.sort(
+            np.clip(
+                np.c_[target / upper, target / floor, np.ones(len(target)), 4 * np.ones(len(target))],
+                1.0, 4.0,
+            ),
+            axis=1,
         )
-        y = np.minimum(
-            b[:, :, None] * P[:, None, :], np.maximum(A[:, None, :], b[:, :, None] * L[:, None, :])
+        mass = np.minimum(
+            knots[:, :, None] * upper[:, None, :],
+            np.maximum(target[:, None, :], knots[:, :, None] * floor[:, None, :])
         ).sum(2)
-        i = (y < 1.0).sum(1).clip(1, len(b[0]) - 1)
-        I = np.arange(len(A))
-        a = (b[I, i - 1] + b[I, i])[:, None] * 0.5
-        hi = A > P * a
-        lo = A < L * a
-        h = (1.0 - np.where(hi | lo, 0.0, A).sum(1, keepdims=True)) / np.where(
-            hi, P, np.where(lo, L, 0.0)
+        idx = (mass < 1.0).sum(1).clip(1, len(knots[0]) - 1)
+        rows = np.arange(len(target))
+        midpoint = (knots[rows, idx - 1] + knots[rows, idx])[:, None] * 0.5
+        hi = target > upper * midpoint
+        lo = target < floor * midpoint
+        scale = (1.0 - np.where(hi | lo, 0.0, target).sum(1, keepdims=True)) / np.where(
+            hi, upper, np.where(lo, floor, 0.0)
         ).sum(1, keepdims=True)
-        z[bad] = np.minimum(h * P, np.maximum(A, L * h))
+        z[unresolved] = np.minimum(scale * upper, np.maximum(target, floor * scale))
     if not abs(z.sum(1) - 1.0).max() < 1e-10:
         raise ArithmeticError("projection lost mass")
     return z
 
 
 def minimax(p, a, b, win):
-    # Maximize the minimum cross-entropy difference over the convex hull of a,b.
-    u = joint(p, a, win)
+    """Maximize the smaller expected log gain under a and b."""
+    at_a = joint(p, a, win)
     d = b - a
 
     def derivative(x):
         return -(d * np.log(x / p)).sum(1)
 
-    upper = derivative(u)
-    active = upper > 1.0e-14
+    initial_slope = derivative(at_a)
+    active = initial_slope > 1.0e-14
     mix = active.astype(float)[:, None]
-    # Convexity rules out the other endpoint whenever the derivative
-    # at the first endpoint is already nonpositive.
-    x = u.copy()
-    mid = np.zeros(len(p), dtype=bool)
+    # derivative() returns the negative slope of the convex dual. Only rows
+    # with a positive result at a need the projection at b.
+    x = at_a.copy()
+    interior = np.zeros(len(p), dtype=bool)
     if active.any():
         x[active] = joint(p[active], b[active], win[active])
-        mid[active] = -(d[active] * np.log(x[active] / p[active])).sum(1) < -1.0e-14
-    if mid.any():
-        P = p[mid]
-        D = d[mid]
-        A = a[mid]
-        W = win[mid]
-        lo = np.zeros((len(P), 1))
+        interior[active] = -(d[active] * np.log(x[active] / p[active])).sum(1) < -1.0e-14
+    if interior.any():
+        ref = p[interior]
+        direction = d[interior]
+        start = a[interior]
+        mask = win[interior]
+        lo = np.zeros((len(ref), 1))
         hi = lo + 1.0
-        left = u[mid].copy()
-        right = x[mid].copy()
-        B = b[mid]
+        left = at_a[interior].copy()
+        right = x[interior].copy()
+        end = b[interior]
         for _ in range(22):
             t = 0.5 * (lo + hi)
-            y = joint(P, (1.0 - t) * A + t * B, W)
-            pos = ((-np.log(y / P)) * D).sum(1, keepdims=True) > 0.0
+            y = joint(ref, (1.0 - t) * start + t * end, mask)
+            pos = ((-np.log(y / ref)) * direction).sum(1, keepdims=True) > 0.0
             left = np.where(pos, y, left)
             right = np.where(pos, right, y)
             lo = np.where(pos, t, lo)
             hi = np.where(pos, hi, t)
-        rl = np.log(left / P)
-        rr = np.log(right / P)
-        gl = (rl * D).sum(1, keepdims=True)
-        gr = (rr * D).sum(1, keepdims=True)
-        kappa = np.clip(-gl / np.maximum(gr - gl, 1.0e-300), 0.0, 1.0)
-        z = P * np.exp(rl + kappa * (rr - rl))
-        mix[mid] = (1.0 - kappa) * lo + kappa * hi
-        x[mid] = z / z.sum(1, keepdims=True)
+        log_left = np.log(left / ref)
+        log_right = np.log(right / ref)
+        left_slope = (log_left * direction).sum(1, keepdims=True)
+        right_slope = (log_right * direction).sum(1, keepdims=True)
+        kappa = np.clip(-left_slope / np.maximum(right_slope - left_slope, 1.0e-300), 0.0, 1.0)
+        z = ref * np.exp(log_left + kappa * (log_right - log_left))
+        mix[interior] = (1.0 - kappa) * lo + kappa * hi
+        x[interior] = z / z.sum(1, keepdims=True)
     gain = np.log(x / p)
-    ga = (a * gain).sum(1, keepdims=True)
-    gb = (b * gain).sum(1, keepdims=True)
-    # Safeguard finite bisection error by keeping p in non-positive cases.
-    x = np.where(np.minimum(ga, gb) > 1.0e-12, x, p)
+    gain_a = (a * gain).sum(1, keepdims=True)
+    gain_b = (b * gain).sum(1, keepdims=True)
+    # Keep the reference unless both expected gains exceed the numerical threshold.
+    x = np.where(np.minimum(gain_a, gain_b) > 1.0e-12, x, p)
     return x, mix
 
 
 def realize(p, t, q, z, x, audit=False):
-    # Exact two-step construction with no re-export. Intermediate odds remain within factor two.
+    """Move from p to x in two steps without re-exporting incoming mass."""
     j = p.argmax(1)
     idx = np.arange(len(p))
     h = x[idx, j, None] / p[idx, j, None]
     alpha = 2.0 / (2.0 + h)
-    m = p
-    hist = []
+    current = p
+    history = []
     if audit:
-        u = t
-        v = t * t + 0.25 * ((t - q) ** 2 + (t - z) ** 2)
-        ret = p
-    for g in [p + (x - p) * alpha, x]:
-        sent = np.maximum(m - g, 0.0)
-        need = np.maximum(g - m, 0.0)
+        mean = t
+        second = t * t + 0.25 * ((t - q) ** 2 + (t - z) ** 2)
+        retained = p
+    for target in [p + (x - p) * alpha, x]:
+        sent = np.maximum(current - target, 0.0)
+        need = np.maximum(target - current, 0.0)
         incoming = need.sum(1, keepdims=True)
         outgoing = sent.sum(1, keepdims=True)
-        frac = need / np.maximum(incoming, 1.0e-30)
-        N = m - sent + frac * outgoing
-        ok = (incoming > 1.0e-15) & (outgoing > 1.0e-15)
-        # Exact zero movements or roundoff-sized discrepancies are left unchanged.
-        N = np.where(ok, N, m)
+        share = need / np.maximum(incoming, 1.0e-30)
+        updated = current - sent + share * outgoing
+        moving = (incoming > 1.0e-15) & (outgoing > 1.0e-15)
+        # A vanishing total on either side leaves the row unchanged.
+        updated = np.where(moving, updated, current)
         if not audit:
-            m = N
+            current = updated
             continue
-        sent = np.where(ok, sent, 0.0)
-        U, V = [((m - sent) * f + frac * (f * sent).sum(1, keepdims=True)) / N for f in (u, v)]
-        K = ret * (1.0 - sent / m)
-        hist.append((m, u, v, ret, N, U, V, K, sent[:, :, None] * frac[:, None, :]))
-        m, u, v, ret = N, U, V, K
-    return (m, hist) if audit else m
+        sent = np.where(moving, sent, 0.0)
+        next_mean, next_second = [
+            ((current - sent) * f + share * (f * sent).sum(1, keepdims=True)) / updated
+            for f in (mean, second)
+        ]
+        retained_next = retained * (1.0 - sent / current)
+        history.append((
+            current, mean, second, retained, updated, next_mean, next_second, retained_next,
+            sent[:, :, None] * share[:, None, :],
+        ))
+        current, mean, second, retained = updated, next_mean, next_second, retained_next
+    return (current, history) if audit else current
 
 
 def margin(p):
@@ -220,22 +235,26 @@ def margin(p):
 
 
 def box(p, m, c):
-    # Exact KL projection via the breakpoint interval of row-wise clipped affine sums.
-    I = np.arange(len(p))
-    j = p.argmax(1)
-    hi = m * (p[I, j] / m[I, j])[:, None]
+    """Project c with lower margins from m and upper margins from p."""
+    rows = np.arange(len(p))
+    winner_idx = p.argmax(1)
+    hi = m * (p[rows, winner_idx] / m[rows, winner_idx])[:, None]
     lo = 0.25 * p
-    lo[I, j] = hi[I, j] = p[I, j]
+    lo[rows, winner_idx] = hi[rows, winner_idx] = p[rows, winner_idx]
     if not np.min(hi - lo) > -1e-10:
         raise ValueError("infeasible margin interval")
-    b = np.sort(np.clip(np.c_[c / hi, c / lo, np.ones(len(I)), 4 * np.ones(len(I))], 1.0, 4.0), axis=1)
-    y = np.clip(c[:, None, :], lo[:, None, :] * b[:, :, None], hi[:, None, :] * b[:, :, None]).sum(2)
-    k = (y < 1).sum(1).clip(1, b.shape[1] - 1)
-    a = (b[I, k - 1] + b[I, k])[:, None] / 2
-    active = (c > hi * a) | (c < lo * a)
-    active[I, j] = True
+    knots = np.sort(
+        np.clip(np.c_[c / hi, c / lo, np.ones(len(rows)), 4 * np.ones(len(rows))], 1.0, 4.0), axis=1
+    )
+    mass = np.clip(
+        c[:, None, :], lo[:, None, :] * knots[:, :, None], hi[:, None, :] * knots[:, :, None]).sum(2
+    )
+    idx = (mass < 1).sum(1).clip(1, knots.shape[1] - 1)
+    midpoint = (knots[rows, idx - 1] + knots[rows, idx])[:, None] / 2
+    active = (c > hi * midpoint) | (c < lo * midpoint)
+    active[rows, winner_idx] = True
     lam = (1.0 - np.where(active, 0.0, c).sum(1, keepdims=True)) / np.where(
-        active, np.where(c > hi * a, hi, lo), 0.0
+        active, np.where(c > hi * midpoint, hi, lo), 0.0
     ).sum(1, keepdims=True)
     z = np.clip(c, lo * lam, hi * lam)
     if not abs(z.sum(1) - 1.0).max() < 1.0e-10:
@@ -244,7 +263,7 @@ def box(p, m, c):
 
 
 def top(p, c, cap=0.0):
-    w = winner(p)
-    # Preserve margins up to cap and a strict incumbent. Original tiny margins kept as is.
-    m = margin(p)
-    return bridge(c, np.exp(-np.minimum(max(1e-6, cap), m)), w)
+    mask = winner(p)
+    # Near a tie the required margin cannot exceed the original lead.
+    margins = margin(p)
+    return bridge(c, np.exp(-np.minimum(max(1e-6, cap), margins)), mask)

@@ -1,4 +1,4 @@
-"""One immutable parameter pack per training prefix. No test labels."""
+"""Pack and load the coefficients and tree ensembles shared by a training prefix."""
 
 import json
 from pathlib import Path
@@ -30,15 +30,15 @@ def pack_trees(models):
                 bits = []
                 for split in tree["splits"] or ():
                     if split["split_type"] != "FloatFeature":
-                        raise ValueError("Only numeric features supported")
+                        raise ValueError("expected a numeric split")
                     key = (split["float_feature_index"], float(np.float32(split["border"])))
                     bits.append(tests.setdefault(key, 1 + len(tests)))
                 if len(bits) > 4 or len(tests) >= 4096:
                     raise ValueError("tree pack capacity exceeded")
                 body.extend(bits + [0] * (4 - len(bits)))
-                n = channels * (1 << len(bits))
-                body.extend(next(leaves) for _ in range(n))
-                body.extend([0.0] * (16 * channels - n))
+                leaf_count = channels * (1 << len(bits))
+                body.extend(next(leaves) for _ in range(leaf_count))
+                body.extend([0.0] * (16 * channels - leaf_count))
             if next(leaves, None) is not None:
                 raise ValueError("unconsumed leaf values")
     return np.r_[len(tests), np.asarray(list(tests)).ravel(), body]
@@ -63,12 +63,12 @@ def load_pack(stem, *, full=False, folder=HOME / "models"):
     with np.load(folder / (stem + ".npz"), allow_pickle=False) as f:
         index = f["index"]
         matrix = f["matrix"]
-        out = {"flow": np.column_stack((f["heads"], matrix[index[:3]]))}
+        pack = {"flow": np.column_stack((f["heads"], matrix[index[:3]]))}
         if full:
             trees = f["trees"]
-            out["params"] = np.r_[trees[0], matrix[index[3]], trees[1:]]
+            pack["params"] = np.r_[trees[0], matrix[index[3]], trees[1:]]
             for key in ("mix", "strict", "theta"):
-                out[key] = f[key]
+                pack[key] = f[key]
             if "cumulative" in f:
-                out["cumulative"] = f["cumulative"]
-    return out
+                pack["cumulative"] = f["cumulative"]
+    return pack

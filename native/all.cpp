@@ -17,57 +17,56 @@ enum Slot : unsigned {
 
 // Active outputs are written in ABI order, four numbers for each set bit.
 inline int heads(unsigned mask, const Features &f, A p, int j, const double *flow, const double *E,
-                 A freep, const double *mix, const double *theta, double strict, double *out) {
+                 A free_probs, const double *mix, const double *theta, double strict, double *out) {
     auto write = [&](const A &x) {
         std::copy(x.begin(), x.end(), out);
         out += 4;
     };
     if (mask & Flow) {
-        // At zero weight retain the original log/softmax rounding. The
-        // expensive estimate, minimax and transport steps are skipped.
-        A lp{};
+        // Even a zero blend passes through log and softmax to match the archived rounding.
+        A log_anchor{};
         for (int k = 0; k < 4; k++)
-            lp[k] = std::log(p[k]);
-        int status = rd26::transport<false>(f, lp.data(), flow, out);
+            log_anchor[k] = std::log(p[k]);
+        int status = rd26::transport<false>(f, log_anchor.data(), flow, out);
         if (status)
             return status;
         out += 4;
     }
     if (mask & Free)
-        write(freep);
+        write(free_probs);
     if (mask & Winner)
-        write(locked(p, freep, j));
+        write(locked(p, free_probs, j));
     if (mask & (Relay | Guard)) {
         if (theta[3] == 0. && !(mask & Guard)) {
             write(p);
         } else {
-            double tmp[9];
-            replay28::from_experts(p, j, E, mix, theta, 0, tmp);
-            if (tmp[4] > .500000001)
+            double relay_result[9];
+            replay28::from_experts(p, j, E, mix, theta, 0, relay_result);
+            if (relay_result[4] > .500000001)
                 return -28;
             if (mask & Relay)
-                write(read4(tmp + 5));
+                write(read4(relay_result + 5));
             if (mask & Guard)
-                write(read4(tmp));
+                write(read4(relay_result));
         }
     }
     if (mask & Strict)
-        write(strict > 0. ? mixture(p, solve(p, freep, j), strict) : p);
+        write(strict > 0. ? mixture(p, solve(p, free_probs, j), strict) : p);
     return 0;
 }
 
 inline bool valid_probabilities(const double *v) {
-    double s = 0;
+    double total = 0;
     for (int k = 0; k < 4; k++) {
         if (!(v[k] > 0.))
             return false;
-        s += v[k];
+        total += v[k];
     }
-    return std::abs(s - 1.) <= 1e-9;
+    return std::abs(total - 1.) <= 1e-9;
 }
 
-// Model storage is checked by Frozen.prepare once. The checked entry point
-// also validates *all* runtime inputs, including inactive heads.
+// Frozen.prepare validates the model once. run_selected checks inputs on each call,
+// including inputs shared by inactive heads.
 template <bool Checked>
 int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const double *z,
              const double *q, const double *t, const double *p, const double *flow,
@@ -92,33 +91,33 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
     }
     const int stride = 4 * __builtin_popcount(mask);
     const std::size_t flow_width = 2 + 4 * (3 * n + 29);
-    bool average_needed = mask & (Free | Winner);
-    bool relay_needed = false, flow_needed = false;
+    bool need_mix = mask & (Free | Winner);
+    bool need_relay = false, need_flow = false;
     for (int k = 0; k < seeds; k++) {
-        average_needed |= (mask & Strict) && strict[k] > 0.;
-        relay_needed |= (mask & (Relay | Guard)) && theta[5 * k + 3] > 0.;
-        flow_needed |= (mask & Flow) && flow[k * flow_width + 1] > 0.;
+        need_mix |= (mask & Strict) && strict[k] > 0.;
+        need_relay |= (mask & (Relay | Guard)) && theta[5 * k + 3] > 0.;
+        need_flow |= (mask & Flow) && flow[k * flow_width + 1] > 0.;
     }
-    const bool experts_needed = E_out || average_needed || relay_needed;
+    const bool need_experts = E_out || need_mix || need_relay;
     const auto *trees = splits(params, n);
-    const int tests = experts_needed ? int(params[0]) : 0;
+    const int split_count = need_experts ? int(params[0]) : 0;
     bool near_tie = false;
     auto row = [&](int i, const TreeScores &scores) {
-        const Features f = (experts_needed || flow_needed)
+        const Features f = (need_experts || need_flow)
                                ? Features(X + std::size_t(i) * n, n, z + 4 * i, q + 4 * i, t + 4 * i)
                                : Features{};
         double E[24];
-        if (experts_needed) {
+        if (need_experts) {
             decode(f, params, scores, E);
             if (E_out)
                 std::copy(E, E + 24, E_out + 24 * std::size_t(i));
         }
-        const A freep = average_needed ? average(E, mix) : A{};
+        const A free_probs = need_mix ? average(E, mix) : A{};
         if constexpr (Checked) {
             if ((mask & Free) && !near_tie) {
-                const double v = *std::max_element(freep.begin(), freep.end());
+                const double v = *std::max_element(free_probs.begin(), free_probs.end());
                 int count = 0;
-                for (double a : freep)
+                for (double a : free_probs)
                     count += v - a <= 8 * std::numeric_limits<double>::epsilon();
                 near_tie = count > 1;
             }
@@ -127,7 +126,7 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
             const std::size_t offset = std::size_t(k) * rows + i;
             const auto ref = read4(p + 4 * offset);
             const int j = std::max_element(ref.begin(), ref.end()) - ref.begin();
-            int status = heads(mask, f, ref, j, flow + k * flow_width, E, freep, mix, theta + 5 * k,
+            int status = heads(mask, f, ref, j, flow + k * flow_width, E, free_probs, mix, theta + 5 * k,
                                strict[k], out + stride * offset);
             if (status)
                 return status;
@@ -136,10 +135,10 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
     };
     constexpr int tile = 32;
     int i = 0;
-    if (tests) {
+    if (split_count) {
         for (; i <= rows - tile; i += tile) {
             TreeScores scores[tile]{};
-            forest<tile>(X + std::size_t(i) * n, n, trees, tests, scores);
+            forest<tile>(X + std::size_t(i) * n, n, trees, split_count, scores);
             for (int r = 0; r < tile; r++) {
                 int status = row(i + r, scores[r]);
                 if (status)
@@ -149,8 +148,8 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
     }
     for (; i < rows; i++) {
         TreeScores score{};
-        if (tests)
-            forest<1>(X + std::size_t(i) * n, n, trees, tests, &score);
+        if (split_count)
+            forest<1>(X + std::size_t(i) * n, n, trees, split_count, &score);
         int status = row(i, score);
         if (status)
             return status;
@@ -159,7 +158,7 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
 }
 } // namespace
 
-// Original single-row ABI. Only offsets 128..139 are read from b.
+// Single-row ABI. The z, q and t blocks occupy offsets 128 through 139 of b.
 extern "C" int run_abc(const double *X, int n, const double *b, const double *p, const double *flow,
                        const double *params, const double *mix, const double *theta, double *out) {
     if (n < 1 || !shared::is_index(params[0], 4096))
@@ -171,7 +170,7 @@ extern "C" int run_abc(const double *X, int n, const double *b, const double *p,
                  shared::average(E, mix), mix, theta, 0., out);
 }
 
-// Original packed ABI for trusted callers.
+// Packed ABI for prevalidated inputs.
 extern "C" int run_rows(int rows, int n, int seeds, const double *X, const double *z, const double *q,
                         const double *t, const double *p, const double *flow, const double *params,
                         const double *mix, const double *theta, const double *strict, double *out,
@@ -180,7 +179,7 @@ extern "C" int run_rows(int rows, int n, int seeds, const double *X, const doubl
                            E_out);
 }
 
-// Return 1 only for an ambiguous free output requiring NumPy's reduction order.
+// Status 1 asks the caller to resolve a near tie in b_free using NumPy reduction order.
 extern "C" int run_selected(int rows, int n, unsigned mask, const double *X, const double *z,
                             const double *q, const double *t, const double *p, const double *flow,
                             const double *params, const double *mix, const double *theta,

@@ -1,4 +1,4 @@
-"""Optional strict bitwise replay of the pre-optimization probability arrays."""
+"""Compare the C-order bytes of each probability array with the archived digests."""
 
 import csv
 from functools import lru_cache
@@ -24,9 +24,11 @@ def _record(items):
 
     def collect():
         for f, seed, values, y in items:
-            for key, a in values.items():
-                ident = f"{f.parent.name}/{f.stem}/{seed}/{key}"
-                hashes[ident] = (len(a), hashlib.sha256(a.tobytes(order="C")).hexdigest())
+            for key, probabilities in values.items():
+                record_key = f"{f.parent.name}/{f.stem}/{seed}/{key}"
+                hashes[record_key] = (
+                    len(probabilities), hashlib.sha256(probabilities.tobytes(order="C")).hexdigest()
+                )
             yield f, seed, values, y
 
     return list(summarize(collect())), hashes
@@ -41,13 +43,13 @@ def _group(files):
 
 def main():
     with REFERENCE.open(newline="") as stream:
-        oracle = {(row["path"], row["stage"]): row for row in csv.DictReader(stream)}
+        references = {(row["path"], row["stage"]): row for row in csv.DictReader(stream)}
     blocks = list(map_groups(_group, groups(STAGES)))
     for method in ("refit", "frozen") if os.environ.get("RDT_KERNELS") else ("refit",):
         compare(STAGES, (row for batch in blocks for row in batch[method][0]))
         arrays = {k: v for block in blocks for k, v in block[method][1].items()}
         for stage in STAGES:
-            target = oracle[method, stage]
+            target = references[method, stage]
             selected = sorted(k for k in arrays if k.startswith(stage + "/"))
             total = sum(arrays[k][0] for k in selected)
             payload = "".join(f"{k} {arrays[k][0]} {arrays[k][1]}\n" for k in selected)

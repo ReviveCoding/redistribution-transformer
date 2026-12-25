@@ -1,4 +1,4 @@
-"""Optional C++ selection. Direct Python imports require only NumPy."""
+"""ctypes interface to the optional C++ policy scorer."""
 
 import ctypes as ct
 from functools import lru_cache
@@ -36,7 +36,7 @@ def pair_scores(p, E, prior, blends, rates, y, ceiling):
     bounds = None if ceiling is None else np.require(ceiling, dtype=np.float64, requirements=("C", "A"))
     if args[2].shape != (len(prior), 8) or args[3].ndim != 1 or args[4].ndim != 1:
         raise ValueError("invalid candidate grid")
-    q = np.empty((1 + len(prior) * len(blends) * len(rates), TRAIN))
+    probabilities = np.empty((1 + len(prior) * len(blends) * len(rates), TRAIN))
     status = _scorer(path)(
         TRAIN,
         len(prior),
@@ -45,8 +45,8 @@ def pair_scores(p, E, prior, blends, rates, y, ceiling):
         *(a.ctypes.data for a in args),
         labels.ctypes.data,
         None if bounds is None else bounds.ctypes.data,
-        q.ctypes.data,
+        probabilities.ctypes.data,
     )
-    if status or not np.isfinite(q).all() or q.min() <= 0:
+    if status or not np.isfinite(probabilities).all() or probabilities.min() <= 0:
         raise ArithmeticError("invalid candidate probability")
-    return q
+    return probabilities

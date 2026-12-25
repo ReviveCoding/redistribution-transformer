@@ -1,15 +1,15 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
-// Optional interoperability check only. Only the oracle branch is passed an archive anchor.
-// Clamp the winner-vs-i log-odds change strictly inside both budget limits.
+// Clamp the increase in each log margin before splitting the move into two steps.
+// The archive comparison also checks the bounds relative to its supplied anchor.
 extern "C" void guarded(const double *p, const double *y, double eps, double *out,
                         const double *anchor) {
     int j = std::max_element(p, p + 4) - p;
-    const double k = std::log(y[j] / p[j]);
-    double total = 0., tmp[4], old[4];
+    const double winner_shift = std::log(y[j] / p[j]);
+    double total = 0., target[4], current[4];
     for (int i = 0; i < 4; i++) {
-        double v = k - std::log(y[i] / p[i]);
+        double v = winner_shift - std::log(y[i] / p[i]);
         double lo = eps, hi = std::log(4.) - eps;
         if (anchor) {
             double mismatch = std::log(p[j] / anchor[j]) - std::log(p[i] / anchor[i]);
@@ -21,36 +21,35 @@ extern "C" void guarded(const double *p, const double *y, double eps, double *ou
             }
         }
         double delta = i == j ? 0. : std::clamp(v, lo, hi);
-        tmp[i] = p[i] * std::exp(-delta);
-        total += tmp[i];
-        old[i] = p[i];
+        target[i] = p[i] * std::exp(-delta);
+        total += target[i];
+        current[i] = p[i];
     }
-    for (double &x : tmp)
+    for (double &x : target)
         x /= total;
-    double alpha = 2. / (2. + tmp[j] / p[j]), maxsend = 0.;
-    for (int l = 0; l < 2; l++) {
-        double sent[4], receive[4], s = 0., r = 0.;
+    double alpha = 2. / (2. + target[j] / p[j]), max_fraction = 0.;
+    for (int step = 0; step < 2; step++) {
+        double sent[4], receive[4], outgoing = 0., incoming = 0.;
         for (int i = 0; i < 4; i++) {
-            double x = l ? tmp[i] : p[i] + alpha * (tmp[i] - p[i]);
-            sent[i] = std::max(old[i] - x, 0.);
-            receive[i] = std::max(x - old[i], 0.);
-            s += sent[i];
-            r += receive[i];
-            maxsend = std::max(maxsend, sent[i] / old[i]);
+            double x = step ? target[i] : p[i] + alpha * (target[i] - p[i]);
+            sent[i] = std::max(current[i] - x, 0.);
+            receive[i] = std::max(x - current[i], 0.);
+            outgoing += sent[i];
+            incoming += receive[i];
+            max_fraction = std::max(max_fraction, sent[i] / current[i]);
         }
-        // The two totals agree analytically but summation noise can dwarf
-        // tiny recipients. Reconcile the residual by recipient proportion.
-        if (std::abs(s - r) > 1.e-12) {
+        // Check conservation before correcting the rounding residual for each recipient.
+        if (std::abs(outgoing - incoming) > 1.e-12) {
             out[4] = 1.;
             return;
         }
         for (int i = 0; i < 4; i++) {
-            double share = r > 0. ? receive[i] / r : 0.;
-            double got = s * share;
-            got += receive[i] - got;
-            old[i] = (old[i] - sent[i]) + got;
+            double share = incoming > 0. ? receive[i] / incoming : 0.;
+            double received = outgoing * share;
+            received += receive[i] - received;
+            current[i] = (current[i] - sent[i]) + received;
         }
     }
-    std::copy(old, old + 4, out);
-    out[4] = maxsend;
+    std::copy(current, current + 4, out);
+    out[4] = max_fraction;
 }

@@ -4,20 +4,20 @@
 
 December 24, 2026 · Evaluation O · Three tasks with previously unused groups
 
-## New-group results
+## Stage O results on previously unused groups
 
-On 3,660 observations from previously unused groups, the winner-preserving mixture reduced mean NLL from 1.141174 for v26 to 1.036079, a 9.21% reduction. It scored 4.94% below temperature scaling and 1.21% below the previous residual model with the same winner constraint. The predicted classes were identical across methods, with 46.85% accuracy.
+Across 3,660 observations from previously unused groups, the winner-preserving mixture scored 1.036079 mean NLL, down 9.21% from 1.141174 for v26. Its NLL was 4.94% lower than temperature scaling and 1.21% lower than the earlier residual model with the same winner constraint. All four methods predicted the same classes and had 46.85% accuracy.
 
-The original winner index and the new probability estimate reproduced all 95,040 predictions on O without executing transport. The improvement is consistent with better estimation and relaxed margins. The comparison provides no evidence of a separate NLL gain from moving mass explicitly.
+The reference winner and the mixture alone reproduced all 95,040 winner-preserving predictions on O. Explicit transfers contributed no further change to these probabilities.
 
-The strict variant outperformed v26 on 19 of 24 historical tasks, tied it on the new groups to the reported precision and trailed general Ball on identical inputs. For deployments requiring a single distribution that preserves every margin, v26 remained the reference.
+The strict variant improved on v26 on 19 of 24 historical tasks. On the new groups, the two methods tied to the reported precision and both trailed general Ball.
 
-| Use case | Recommendation | Evidence and cost |
+| Prediction rule | Constraint | Performance on new groups |
 |---|---|---|
-| Protect and audit decisions using existing margins | Keep v26 outputs intact | Retain historical bounds, transfer traces and the conditions for preserving decisions under adversarial logit perturbations |
-| Report probabilities while keeping the top class | Test separate winner-preserving probabilities | NLL 1.036079 on new groups. Most cases lose some margin. |
-| Reoptimize both accuracy and probabilities | Evaluate a separate unconstrained predictor | NLL 1.028640 and accuracy 50.25%. The winner may change. |
-| Achieve all goals with a single margin-preserving prediction | Defer adoption | On new groups the strict candidate scored +0.0000004 vs. v26 and +0.063036 vs. general Ball. |
+| v26 reference | Retain the original margins and transfer trace | The historical margin bounds determine which logit perturbations preserve the decision. |
+| `b_winner` | Keep the top class | NLL 1.036079. Most predictions lost some margin. |
+| `b_free` | Allow the top class to change | NLL 1.028640 and accuracy 50.25%. |
+| `b_strict` | Preserve every margin | NLL differences were +0.0000004 vs. v26 and +0.063036 vs. general Ball. |
 
 ## 1. Evidence from earlier experiments
 
@@ -52,7 +52,7 @@ The first two terms form a binary loss for the prior winner. The final term meas
 | New O groups, strict candidate vs. v26 | −0.000785 | +0.000785 | +0.0000004 |
 | New O groups, winner-preserving candidate vs. v26 | −0.061784 | −0.043311 | −0.105095 |
 
-Isolating an improving term overstates the gain. On N, call volume explained 95.87% of the deficit vs. temperature scaling and 74.82% vs. general Ball. Even excluding it, v26 was worse by 0.025416 and 0.043634 respectively. The investigation therefore covers both call-volume overconfidence and constraints elsewhere.
+On N, call volume accounted for 95.87% of the NLL gap to temperature scaling and 74.82% of the gap to general Ball. Excluding that task still left v26 behind by 0.025416 and 0.043634 respectively.
 
 ## 2. Mathematical limits of existing margins
 
@@ -82,13 +82,13 @@ $$
 
 With fixed samples and references, full margin protection precludes matching temperature scaling on all of N and on all of O. The proof does not apply to new O groups alone or rule out beating general Ball on average. To tie general Ball on N requires recovering 57.94% of the distance from v26 to the two-step oracle floor.
 
-Keeping the winner but allowing margin reductions of at most $\epsilon$ gives an error floor of $\log(1+\exp((m_y-\epsilon)_+))$. With ties forbidden this is an infimum. Summing gives a necessary minimum $\epsilon$ of 0.441425 to match temperature scaling on N. A learned method may still fail. A separate optimization minimizing the number of relaxed outputs required at least 774 of the 110,592 repeated predictions. The two bounds come from different optimizations.
+Keeping the winner but allowing margin reductions of at most $\epsilon$ gives an error floor of $\log(1+\exp((m_y-\epsilon)_+))$. With ties forbidden this is an infimum. Summing gives a necessary minimum $\epsilon$ of 0.441425 to match temperature scaling on N. This is a necessary condition for matching that score. A separate optimization minimizing the number of relaxed outputs required at least 774 of the 110,592 repeated predictions. The two bounds come from different optimizations.
 
 ## 3. Estimators and constraints
 
 ### 3.1 Expert mixture
 
-First estimate $c$ using the original teacher t, multiclass CatBoost on input features, residual CatBoost starting at teacher log probabilities, an ordinal model with three thresholds, ridge residuals on v26 features and a uniform distribution. Sort and difference three ordinal cumulative probabilities. Trees use depth 4 and learning rate 0.075, with 130 iterations for ordinary and ordinal models and 65 for teacher residuals.
+The mixture combines six predictions. The teacher supplies the first. Two multiclass CatBoost models use the input features, one starting from the teacher log probabilities. The ordinal model converts three sorted exceedance probabilities into four class probabilities by differencing. The last two predictors are a ridge residual on v26 features and the uniform distribution. All trees use depth 4 and learning rate 0.075. The ordinary and ordinal models run for 130 iterations and the teacher residual for 65.
 
 $$
 c=\sum_s w_s c^{(s)},\qquad
@@ -152,7 +152,9 @@ O uses the same public sources without overlap in source rows, features or encod
 
 The age data lack person identifiers, so repeated individuals cannot be detected. The incidence task includes only positive counts. The random date split measures interpolation. Forecasting, transfer to new data sources and large-scale sequence prediction were outside the evaluation.
 
-Three tasks with new groups form the primary O analysis. All four tasks are supplementary. Average 9 losses per row and weight task means equally. Among 3,660 rows, age with 2,640 and case counts with 450 each get one third. This differs from pooling rows. We jointly resampled candidate results by group within tasks 10,000 times for 99% percentile intervals. These condition on training data, seeds and tasks without simultaneous coverage across exploratory comparisons.
+The primary O analysis includes the three tasks with new groups. We averaged the 9 losses for each of the 3,660 rows, then gave each task one third of the total weight. Age therefore contributes the same weight with 2,640 rows as case counts with 450. The four-task analysis is supplementary.
+
+The 99% percentile intervals use 10,000 paired resamples of groups within each task. They condition on the training data, seeds and tasks. They provide no simultaneous coverage for exploratory comparisons.
 
 The first 600 archived M rows matched reconstructed outputs within $1.65\times10^{-13}$. For one incidence input, total C++ displacement exceeded the $10^{-9}$ tolerance by roughly $1.74\times10^{-11}$. Subtracting the common mean of four logits resolved it while preserving all pairwise differences. The row shares a group with N. No evaluation row was dropped. We froze decision rules and model and input hashes after reconstruction and before scoring O, without external preregistration. Complete rescoring of O matched every stored per-row metric in 12 files.
 
@@ -215,7 +217,7 @@ $$
 (\min(u,v)-uv)\begin{pmatrix}1&-1\\-1&1\end{pmatrix}.
 $$
 
-Multiply by total movement for actual mass. The difference of two donor feature vectors suffices to recover each linear message. The path variant uses pre-blend v26 movement as a virtual feature to select the endpoint, without spending the transport budget twice. This one-dimensional description does not cover 32 nodes, relays or nonlinear temporal states.
+Multiplying the matrix by total movement gives the change in edge masses. The difference of two donor feature vectors suffices to recover each linear message. The path variant uses pre-blend v26 movement as a virtual feature to select the endpoint, without spending the transport budget twice. This one-dimensional description does not cover 32 nodes, relays or nonlinear temporal states.
 
 Holding weights fixed and switching to independent coupling on O changed probabilities by more than $10^{-10}$ in 3,725 of 95,040 predictions. On new groups, path loss was 1.141854 vs. 1.141743 for reoptimized independent coupling. The +0.000111 difference had 99% interval [−0.000152, +0.000439]. Maximum scalar reconstruction error was below $3.34\times10^{-16}$. Sensitivity to the path does not establish a performance gain requiring explicit transport.
 
@@ -252,7 +254,7 @@ After the primary O analysis we averaged the same five predictors equally, omitt
 | All N | 0.935883 | 0.926523 | +0.009360 |
 | All M | 0.927016 | 0.920501 | +0.006515 |
 
-Fitted weights reduced loss for age, temperature and case counts across O. The increase in call-volume loss exceeded the sum of those three gains. Call-volume ridge weights varied across seeds at 0.227, 0 and 0.878. Unstable weights from 300 validation rows and a change in training size are plausible explanations. Causality remains open.
+Fitted weights reduced loss for age, temperature and case counts across O. The increase in call-volume loss exceeded the sum of those three gains. Call-volume ridge weights varied across seeds at 0.227, 0 and 0.878. Unstable weights from 300 validation rows and a change in training size are plausible explanations. The experiment did not vary these two factors independently.
 
 An exploratory half-and-half blend of learned and mean distributions before projection gave H through M averages of 1.059539 for learned weights, 1.057399 for the simple mean and 1.055230 for the blend. The blend beat learned weights on 20 tasks. On N it scored 0.926794 vs. 0.926523 for the simple mean. This historical analysis followed inspection of O and left its primary candidate unchanged. Both alternatives warrant fixed controls on independent data.
 
@@ -287,7 +289,7 @@ The new C++17 test timed four probabilities given identical $p$ and teacher $t$.
 
 The median paired CPU time ratio of the last two paths was 1.47× across rounds. Maximum log-probability difference was below $3.56\times10^{-15}$. An endpoint-only formula cannot replace an explicit transfer trace or intermediate states when required.
 
-On the original shared C++ baseline v26 achieved overall single-row speedups of 11.39× on H, I and J and 6.14× on L. Giving v19 the same front-end acceleration yielded 3.39× and 2.58×. The new test excludes teacher inference, five predictors, full winner computation, feature extraction, I/O and GPU processing. Multiplying prior ratios by 1.47 is invalid. Neither 100× end-to-end speedup nor a 50% NLL reduction was demonstrated.
+On the original shared C++ baseline v26 achieved overall single-row speedups of 11.39× on H, I and J and 6.14× on L. Giving v19 the same front-end acceleration yielded 3.39× and 2.58×. The new test excludes teacher inference, five predictors, full winner computation, feature extraction, I/O and GPU processing. The 1.47× ratio applies only to the endpoint calculation. The measurements do not establish a 100× end-to-end speedup or a 50% reduction in NLL.
 
 The probability-only path can use the winner index as soon as the decision is final. This reproduced the outputs on O, but its latency including winner identification and tree inference remains unmeasured. Requests for all margins or traces still require the full computation.
 
@@ -298,11 +300,11 @@ The probability-only path can use the winner index as soon as the decision is fi
 - Four-class endpoints leave at most one free coupling parameter. A sequential test could instead let each node’s holdings limit the information or computation available at the next step. Relevant controls include aggregation and direct updates matched for input, memory and throughput. Path sensitivity, subsequent loss, state reconstruction error and cost measure different effects.
 - Earlier large-decoder experiments checked execution paths. Small sequence-prediction experiments showed no consistent signed-attention advantage. These tabular measurements provide no estimate of per-step sequence loss, long-context accuracy or GPU efficiency.
 
-The lower bound applies to the specified margins. The direct reconstruction result depends on the four-class coupling. Neither result establishes a general advantage for the architecture.
+The NLL lower bound depends on the prescribed margins. The direct reconstruction relies on four classes and disjoint donor and recipient sets.
 
 ## References and replication
 
-Performance figures come from the RDT experiments. The following papers describe the calibration, tree and averaging methods used as references.
+The papers below describe the reference methods. All reported scores come from the RDT experiments.
 
 - [Guo et al., On Calibration of Modern Neural Networks, ICML 2017](https://proceedings.mlr.press/v70/guo17a.html). Temperature scaling.
 - [Rahimi et al., Intra Order-preserving Functions for Calibration of Multi-Class Neural Networks, NeurIPS 2020](https://proceedings.neurips.cc/paper/2020/hash/9bc99c590be3511b8d53741684ef574c-Abstract.html). Rank-preserving calibration. Our winner constraint permits competitors to change order.

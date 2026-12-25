@@ -1,4 +1,4 @@
-"""Common postconditions and archived NLL comparison."""
+"""Check probability constraints and compare per-seed NLL with the archive."""
 
 import csv
 import numpy as np
@@ -22,10 +22,10 @@ def requested(stage, outputs):
 
 
 def envelope(p, first, strict, d, k):
-    low = margin(p)
+    floor = margin(p)
     for x in (first, strict, d["p22"][k], d["p23"][k], d["p24"][k]):
-        np.maximum(low, margin(x), out=low)
-    return low
+        np.maximum(floor, margin(x), out=floor)
+    return floor
 
 
 def check(p, out, low=None):
@@ -44,13 +44,13 @@ def check(p, out, low=None):
 
 
 def summarize(records, outputs=None):
-    # Return loss scalars, never large prediction arrays, to a parent process.
+    # Sending one loss per output keeps prediction arrays in the worker.
     for f, seed, out, y in records:
         stage = f.parent.name
         if set(out) != set(requested(stage, outputs)):
             raise ValueError("missing output")
-        ix = np.arange(len(y))
-        yield (stage, f.stem, seed), {key: float(-np.log(z[ix, y]).mean()) for key, z in out.items()}
+        rows = np.arange(len(y))
+        yield (stage, f.stem, seed), {key: float(-np.log(z[rows, y]).mean()) for key, z in out.items()}
 
 
 def compare(stages, summary, outputs=None):
@@ -64,19 +64,19 @@ def compare(stages, summary, outputs=None):
                 raise ValueError(f"duplicate reference {key}")
             table[key] = row
     stats = {stage: [0, 0.0] for stage in stages}
-    for ident, losses in summary:
-        saved = table.pop(ident, None)
+    for run_key, losses in summary:
+        saved = table.pop(run_key, None)
         if saved is None:
-            raise ValueError(f"duplicate or extra result {ident}")
-        if set(losses) != set(requested(ident[0], outputs)):
-            raise ValueError(f"missing score in {ident}")
-        stats_row = stats[ident[0]]
+            raise ValueError(f"duplicate or extra result {run_key}")
+        if set(losses) != set(requested(run_key[0], outputs)):
+            raise ValueError(f"missing score in {run_key}")
+        totals = stats[run_key[0]]
         for name, loss in losses.items():
             diff = abs(loss - float(saved[name]))
             if not diff < 1e-8:
-                raise ArithmeticError((ident, name, diff))
-            stats_row[1] = max(stats_row[1], diff)
-            stats_row[0] += 1
+                raise ArithmeticError((run_key, name, diff))
+            totals[1] = max(totals[1], diff)
+            totals[0] += 1
     if table:
         raise ValueError(f"missing results: {len(table)}")
     for stage, (count, err) in stats.items():

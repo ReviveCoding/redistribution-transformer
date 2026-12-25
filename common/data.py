@@ -1,4 +1,4 @@
-"""Lossless storage. Training prefixes are shared by model, labels by stage/task."""
+"""Read training prefixes, evaluation blocks and per-task labels from the RDT archive."""
 
 from pathlib import Path
 import numpy as np
@@ -15,10 +15,10 @@ HISTORY = ("p24", "p23", "p22")
 def paths(stage):
     if stage not in STAGES:
         raise ValueError(stage)
-    fs = sorted((ROOT / "inputs" / stage).glob("*.npz"))
-    if len(fs) != 12:
+    files = sorted((ROOT / "inputs" / stage).glob("*.npz"))
+    if len(files) != 12:
         raise ValueError(f"missing input for {stage}")
-    return fs
+    return files
 
 
 def _load(path, keys=None):
@@ -46,7 +46,7 @@ def decode_anchor(data):
 
 
 def split_input(f, raw):
-    """Pack disjoint blocks. A repeated key must match byte for byte."""
+    """Write the shared prefix once and reject any subsequent byte mismatch."""
     f = Path(f)
 
     def write(dst, values):
@@ -72,17 +72,17 @@ def split_input(f, raw):
     train["x"] = x[:PREFIX]
     test["x"] = x[TEST]
     test["x_type"] = raw["x"].dtype.str.encode()
-    for data, sl in ((train, slice(PREFIX)), (test, TEST)):
-        data["anchor0"], data["seed_delta"] = encode_anchor(raw["anchor"][:, sl])
+    for data, rows in ((train, slice(PREFIX)), (test, TEST)):
+        data["anchor0"], data["seed_delta"] = encode_anchor(raw["anchor"][:, rows])
     write(HOME / "prefix" / f.name, train)
-    # Bitwise differences encode only changes, without subtracting floats.
+    # XOR preserves the exact bits of each historical probability.
     if f.parent.name == "P":
-        prev = raw["anchor"]
+        previous = raw["anchor"]
         for k in HISTORY:
-            delta = np.bitwise_xor(_bits(raw[k]), _bits(prev))
+            delta = np.bitwise_xor(_bits(raw[k]), _bits(previous))
             if delta.any():
                 test[k] = delta
-            prev = raw[k]
+            previous = raw[k]
     np.savez_compressed(f, **test)
 
 
@@ -97,18 +97,18 @@ def _prefix(f, metadata):
 
 
 def _history(d, data, rows, copy_aliases):
-    prev = d["anchor"]
+    previous = d["anchor"]
     for k in HISTORY:
         if k in data.files:
             delta = data[k][:, rows]
-            prev = np.bitwise_xor(_bits(prev), delta).view("<f8")
+            previous = np.bitwise_xor(_bits(previous), delta).view("<f8")
         elif copy_aliases:
-            prev = prev.copy()
-        d[k] = prev
+            previous = previous.copy()
+        d[k] = previous
 
 
 def read_training(f):
-    """Reconstruction needs the 600-row prefix and the P prefix of each margin only."""
+    """Load the 600 training and validation rows, including margin history for Stage P."""
     f = Path(f)
     d = _prefix(f, False)
     if f.parent.name == "P":
@@ -119,7 +119,7 @@ def read_training(f):
 
 
 def read_input(f, *, metadata=True, history=True, evaluation_only=False):
-    """Restore the original arrays. Evaluation labels are separated by the caller."""
+    """Reconstruct arrays in archive order. The caller splits off the evaluation labels."""
     f = Path(f)
     task = f.stem.rsplit("_", 1)[0]
     label_path = HOME / "labels" / (f.parent.name + "_" + task + ".npz")

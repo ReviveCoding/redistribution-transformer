@@ -14,7 +14,7 @@ bash verify.sh --jobs 4 --expert-cache --suite
 bash verify.sh --jobs auto --memory-mib 112 --frozen
 ```
 
-Omit `--expert-cache` for independent training. The `--suite` mode shares trees only within groups. To retrain in separate processes, run `bash verify.sh`, `bash verify.sh --rebuild` and `bash verify.sh --grid` in sequence. Add `--no-cache` before the mode to disable build reuse as well.
+The two consecutive `--expert-cache` commands measure an initial run and a repeat with cached fits. Omit `--expert-cache` for independent training. The `--suite` mode shares trees only within groups. To retrain in separate processes, run `bash verify.sh`, `bash verify.sh --rebuild` and `bash verify.sh --grid` in sequence. Add `--no-cache` before the mode to disable build reuse as well.
 
 ## 1. Numerical equivalence
 
@@ -28,7 +28,7 @@ Omit `--expert-cache` for independent training. The `--suite` mode shares trees 
 | Single-row and selective execution | Compared three seeds and six raw blocks for 326,592 single rows on both paths. All five blocks matched in 979,776 separate legacy `run_abc` calls. Each of the six study outputs was checked against full execution three times. |
 | Invalid inputs and boundaries | Checked 4,096 KL projections, ties, remainders of 32-row tiles, rejection of corrupted coefficients and inputs, and 126 output combinations spanning 63 active and 63 forced inactive cases. |
 
-Among 432 stored mixture coefficients, 116 differed on reconstruction by at most 1.033 × 10⁻¹⁴. Refitting all 432 with both code versions under identical conditions gave a maximum difference of zero between versions. Both had the same deviations from stored weights. We retained the 10⁻¹² tolerance and the original files.
+Of 432 reconstructed mixture coefficients, 116 differed from the stored values by at most 1.033 × 10⁻¹⁴. The two implementations produced identical coefficients when refit under the same conditions. Both used the original files and the 10⁻¹² tolerance.
 
 `--exact` uses [reference hashes](../results/efficiency/runtime_reference.csv). Each original probability array contributes a SHA-256 digest of its C-order bytes. A second digest per stage includes stage, model, seed, output and row count. Platforms may differ at the bit level. The default checks separately apply numerical tolerances. Vector counts include multiple seeds and outputs per observation.
 
@@ -57,7 +57,7 @@ The first three rows used three alternating trials on the same four logical CPUs
 
 Excluding compilation on both sides, full-output verification slowed 3.9% in this trial. After the background load changed, seven more randomized comparisons on the same CPU set gave 0.969 s before and 0.956 s after. This path showed no consistent timing advantage.
 
-The final two rows sum the original refit, rebuild and full grid checks per trial and take the median over three trials. The new `--suite` combines them. Both timings exclude compilation. Benefits include sharing fits per group and starting Python and the worker pool once instead of three times. The process limit was 4, subject to available memory.
+The last two rows compare three separate commands with one `--suite` run. For each of three trials we summed the refit, rebuild and grid times before taking the median. The combined run starts Python and the worker pool once and shares fits within each group. Both timings exclude compilation and allow up to 4 processes, subject to available memory.
 
 - Running the three optimized commands separately took a median total of 26.171 s.
 - The suite reduced CatBoost fits from 1,775 to 710. One of 72 prefixes retained the missing-class exception. Each of the other 71 fits five models each on 300 and 600 rows.
@@ -81,7 +81,7 @@ Timings include file reads, model setup, outputs and constraint checks in `Froze
 
 Immediately before starting the pool, the scheduler checks CPU and memory availability. It reserves headroom from the smaller of available Linux memory and detectable cgroup headroom. The default is one worker. Use `--jobs auto` for automatic selection. Estimates are 256 MiB per training worker and 64 MiB per frozen worker. Counts stay within available CPUs and groups. Estimates do not enforce hard limits or terminate running jobs.
 
-Only when memory constrains frozen processes in automatic mode can the scheduler switch to up to 4 threads, budgeting 48 MiB shared and 16 MiB per thread. It switches only if that permits more workers. CatBoost training and explicit worker counts never trigger this switch.
+With `--jobs auto --frozen`, a tight memory budget can favor threads. The scheduler allows 48 MiB of shared memory plus 16 MiB per thread and switches only if it can run more workers, up to 4 threads. Training and explicit worker counts use processes or serial execution.
 
 Seven full frozen trials per configuration used 4 CPUs. At 512 MiB, 4 processes took 0.956 s with median peak RSS of 162.2 MiB. At 112 MiB, 4 threads took 1.120 s and 51.2 MiB. Lower memory use cost time. RSS samples included children about every 15 ms and may double-count shared pages or miss brief peaks.
 
@@ -93,12 +93,14 @@ Seven full frozen trials per configuration used 4 CPUs. At 512 MiB, 4 processes 
 | 2. Share training across checks | `src/suite.py` and `common/experts.py` share trees and validation predictions only within groups with identical training features, teacher probabilities, labels and seeds. Evaluation labels are separated before training. |
 | 3. Reuse C++ builds | `common/cache.py` checks source and header contents, compiler path, version, modification time, flags and platform. Two simultaneous requests triggered one compilation. Separate copies tested header changes, reversions and recovery from binary corruption. |
 | 4. Select outputs | `run_selected` writes only the requested four-element blocks. The c numerical safeguard remains active. Cumulative execution also computes a and strict b. The array order of `run_abc` and `run_rows` is unchanged. |
-| 5. Skip inactive policies | Skip tree inference when all three seeds are inactive and other outputs do not need it. Preserve C++ log and normalization order when a is zero. Even at β=0 the cumulative policy uses historical maximum margins and upper-bound projection. |
+| 5. Skip inactive policies | The kernel skips the trees if all three seeds are inactive and no other output needs them. A zero v0.1a blend retains the C++ log and normalization order. At β=0 the cumulative policy still applies historical floors and the upper bound. |
 | 6. Reuse fitted models | `common/tree_fit.py` keys each 300- or 600-row fit by features, labels, teacher baseline, seed, code, settings, libraries and platform. The private cache stores only training CBM files. Corruption triggers a refit. |
 | 7. Automatic parallelism | `common/execution.py` considers estimated memory for the operation, available CPUs, group count and user budget. |
-| 8. CatBoost computation | Keep 130 or 65 training iterations per model, depth 4, loss and seed. With early stopping and best-iteration selection disabled, log intermediate metrics less often and restrict post-fit feature importance to one thread. Logging frequency changes. |
+| 8. CatBoost fitting | Each depth-4 model runs for 130 or 65 iterations with its original loss and seed. The model logs metrics at the final iteration and computes feature importance on one thread. Early stopping and best-iteration selection remain disabled. |
 
-The optimization retained the maximin criterion for a, three b constraints, two-step c transport and its retransmission limit, the order of 73 candidates and a 10⁻¹² tie tolerance. Strict paths check each winner-to-competitor log margin from its reference value to that value plus log(4). Cumulative inference adds historical bounds. Free b permits winner changes and winner-preserving b retains the top class. Neither requires all margins.
+The two implementations use the same maximin objective for v0.1a and the same three constraints for v0.1b. In v0.1c, a first-step recipient cannot donate in the second step. Validation scores the 73 candidates in the same order with a 10⁻¹² tie tolerance.
+
+The strict variants bound each winner-to-competitor log margin between its reference value and that value plus log(4). The cumulative variant also enforces historical floors. `b_winner` can reduce margins while retaining the top class. `b_free` can change the top class.
 
 ## 4. Measurement records
 

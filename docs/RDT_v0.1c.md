@@ -6,21 +6,21 @@ December 24, 2026 · Evaluation P · Four-class predictions and single-row CPU i
 
 ## Main results
 
-The two-step policy preserved the reference winner and every competitor margin on P. Across four held-out tasks, mean NLL fell by 0.000251 (0.0215%) relative to strict v27. Mean NLL exceeded general Ball by 0.019000 on the same inputs and reoptimized direct KL projection by 0.000133 under the same margin constraints. The matched comparison gave no clear evidence of an independent benefit from redistribution.
+Over the four Stage P tasks, two-step redistribution reduced mean NLL by 0.000251 (0.0215%) relative to strict v27. Direct KL projection under the same margins scored 0.000133 lower than v28. The paired interval included zero. General Ball, which allows individual margins to shrink, scored 0.019000 lower than v28 on the same inputs.
 
-| Test | Main result | Assessment |
-|---|---|---|
-| Existing margins | In 110,592 predictions on P, zero v22–v25 margin drops beyond tolerance and zero winner changes | Passed |
-| Cumulative margins | Protecting all observed v22–v27 margins gave NLL 1.164377, direct KL 1.164264 and general Ball 1.144526 | Zero violations, behind both controls |
-| Improvement over strict v27 | NLL 1.164600 → 1.164349. Ahead on 3/4 tasks and 5/9 seed combinations. | Small, uneven improvement |
-| General Ball | 1.145349. A separate direction-optimized Ball scored 1.147031. | Behind both |
-| Direct correction at matched margins | Reoptimized direct KL scored 1.164216. The 99% interval for the v28 difference included zero. | No established advantage |
-| Distinct effect of the coupling | Maximum probability difference vs. scalar direct form below $5.56\times10^{-17}$ | Direct computation possible in this implementation |
-| Full single-row time vs. v19 | Final mean 303.63 → 100.49 µs, 3.02×. Separate shared correction experiment 3.26×. | Below 100× |
+| Comparison | Result |
+|---|---|
+| Reference margins | Across 110,592 predictions on P, no winner changed and no v22–v25 margin fell beyond tolerance. |
+| Cumulative margins | All v22–v27 floors held for the cumulative policy. NLL was 1.164377 for v28, 1.164264 for direct KL and 1.144526 for general Ball. |
+| Strict v27 | NLL fell from 1.164600 to 1.164349. The reduction held on 3/4 tasks and 5/9 seed combinations. |
+| General Ball | General Ball scored 1.145349 and the direction-optimized variant scored 1.147031. |
+| Direct KL with matched margins | The reoptimized projection scored 1.164216. The 99% interval for the difference from v28 included zero. |
+| Coupling matrix and scalar reconstruction | The largest absolute probability difference was below $5.56\times10^{-17}$. |
+| Mean single-row time relative to v19 | Latency fell from 303.63 to 100.49 µs (3.02×). A separate run with shared correction measured 3.26×. Both fell short of 100×. |
 
 The latency test starts with an encoded row and ends with four probabilities. Each method received the same inputs and validation search budget. In the final comparison, v28 took about 2.5% longer than general Ball and 3.1% longer than direct KL. Timing excludes raw data access, feature encoding, server communication and GPU execution.
 
-The free and winner-preserving v27 variants remain separate from the strict v28 scores. The deployment baseline and its weights stayed unchanged.
+The comparison with strict v27 keeps the margin constraints fixed. The free and winner-preserving v27 variants have different feasible sets. The deployment baseline and its weights stayed unchanged.
 
 ## 1. Constraints on the v27 correction
 
@@ -51,7 +51,7 @@ x_y^{\max}=\min\left\{\frac{H p_y}{p_j},\quad
 1-H-\frac{H}{4p_j}\sum_{i\notin\{j,y\}}p_i\right\}.
 $$
 
-The first term caps the true competitor. The second subtracts the minimum mass required by remaining competitors. When the winner is correct, loss already equals $-\log H$. For feasible $H$ this limit is attainable.
+The first term caps the true competitor’s probability. The second subtracts the minimum mass required by remaining competitors. When the winner is correct, loss already equals $-\log H$. For feasible $H$ this limit is attainable.
 
 On new O groups, strict v27 at 1.141174 trailed general Ball with the same estimate at 1.075071 by 0.066103. Fixing $H$ and letting the oracle reallocate all competitor mass yielded 1.139133 at best, recovering only 3.09% of the gap. Separately, fixing only the validation blend gave an oracle score of 1.099458. Zero blends accounted for 70.37% with equal task weighting. The two bounds condition on different choices.
 
@@ -93,7 +93,7 @@ x_i^S=m_i\frac{1-d\mathbf1_{i\in S}}{1-du},\qquad
 G_S=-\log(1-du)+v\log(1-d).
 $$
 
-The quantity $G_S=\sum_i c_i\log(x_i^S/m_i)$ measures expected NLL reduction under the predictive distribution. Total outflow is $du(1-u)/(1-du)$. Weight positive values of $G_S$ to power 1 or 3 and blend with a no-movement option. First cancel opposing virtual flows at each node.
+The gain $G_S=\sum_i c_i\log(x_i^S/m_i)$ measures expected NLL reduction under the predictive distribution. Total outflow is $du(1-u)/(1-du)$. Each proposal receives weight proportional to its positive gain raised to power 1 or 3. The mixture includes an option to leave the prediction unchanged. Netting opposing flows at each node gives the amount to transfer.
 
 The single-aggregation `net` variant chooses $d\in\{0.25,0.5,0.75\}$ by validation. Realizing the target by two net transfers moves exactly $\|x-p\|_1/2$. Extra virtual proposals require no repeated transmission.
 
@@ -116,7 +116,7 @@ s_e=\frac{M}{M+0.005}\sum_{i,k}F_{ik}[-r_{ei}]_+[r_{ek}]_+,
 \qquad w'_e\propto w_e\exp(\eta s_e).
 $$
 
-Give more weight to experts that simultaneously see an overestimated donor and underestimated recipient. A small movement has a small effect. Set $\eta$ to 2 or 8. Compute $h=\sum_e w'_eE_e$ and use $v=\max(c(S),h(S))$ in step two. Exclude first-step recipients from all second-step donor sets.
+Experts gain weight when they assign less probability to a donor and more to its recipient than the reference does. The factor $M/(M+0.005)$ attenuates feedback for small transfers. With $\eta$ set to 2 or 8, the updated mixture is $h=\sum_e w'_eE_e$. The second step uses $v=\max(c(S),h(S))$ and excludes any class that received mass in the first step.
 
 For $d\ge0$, $G_S$ decreases with $v$. Retain only transfers with $G_S\ge0$ even under the less favorable distribution. By log concavity, blending proposals and then mixing with the original cannot worsen expected NLL under $c$. This does not guarantee improvement under the true distribution or retain the exact v26 minimax optimum across its two original estimates. The v26 computation remains a separate control.
 
@@ -150,16 +150,18 @@ P uses previously unused rows. Among eligible stages with restorable models and 
 
 Stage P uses new rows from the same four data sources. Distinct rows in `family` may still refer to the same person or household. The method uses class order. These experiments do not establish generalization to external datasets, unordered classes or large-scale sequence prediction.
 
-We fixed inputs and prediction code before scoring P. The protocol and `frozen.sha256` were internal records without external preregistration. Crossing three base models with downstream seeds 201, 202 and 203 yielded 110,592 predictions on 12,288 observations. Trees trained on 300 rows and refit on 600 after 300 validation rows. We removed evaluation labels before prediction. Mixture and policy selection shared validation data and are dependent.
+Before scoring P, we recorded the inputs and prediction code in an internal protocol and `frozen.sha256`. There was no external preregistration. Three base models crossed with downstream seeds 201, 202 and 203 yielded 110,592 predictions on 12,288 observations.
 
-Two estimates, three strengths, two settings each for two more parameters and four blend rates yielded 96 validation combinations per policy, including duplicate inactive outputs. Selection minimized mean validation NLL plus 0.4 times the standard error of row differences vs. reference. v25 through v27 used their original rules. The main comparison matched estimators and search counts. CPU instructions and elapsed times differed.
+Each tree model was fit on 300 rows and refit on 600 after validation. The mixture and policy used the same 300 validation rows, so their selection errors can be correlated. Prediction ran without evaluation labels.
+
+The 96 grid entries combine two expert priors, three debit caps, two gain exponents, four blend weights and two feedback rates. The 24 zero-blend entries give the same output. Scoring the first of these and all active entries leaves 73 candidates. Selection minimized mean validation NLL plus 0.4 times the standard error of paired loss differences from the reference. The comparison matched the estimators and search budgets. Instruction counts and execution times differed. Versions v25 through v27 retained their own selection rules.
 
 - General Ball projects the corrected target to keep the winner, then caps centered log displacement at radius $\log4$. `rich_signed` optimizes bidirectional log displacement separately for seven subsets and weights by gain.
 - `rich_joint` jointly projects onto the feasible margin set by KL. `rich_local` clips log ratios individually. Each reselects a temperature-related log coefficient from 0.8, 1 and 1.2 plus smoothing and residual strength.
 - `rich_winner` fixes only the winner. `rich_unconstrained` removes both winner and margin constraints. Both diagnose constraint costs.
 - `marginal` and `static` remove coupling or feedback and reselect. `fixed` and `no_feedback` intervene with the primary parameters fixed. These controls and the scalar reconstruction `direct` isolate transport.
 
-Average the nine seed losses per row and weight task means by 1/4. Paired group resampling within each task used 20,000 draws. The 99% percentile intervals condition on tasks and training seeds. They do not generalize to new tasks or training seeds or give simultaneous coverage across comparisons.
+We averaged the nine seed losses per row and assigned each task mean a weight of 1/4. The 99% percentile intervals use 20,000 paired draws of groups within each task, conditional on these tasks and training seeds. The intervals apply to individual comparisons.
 
 ### 3.2 Results on P
 
@@ -187,7 +189,7 @@ Differences subtract the comparator from v28. Negative values favor v28. Wins co
 | survey | 0.997383 | 0.996039 | 0.950403 | 0.963154 | 0.995917 |
 | television | 1.330452 | 1.332060 | 1.315145 | 1.315484 | 1.330431 |
 
-On exam, v28 scored 0.000240 below general Ball with a 99% interval [−0.005545, +0.005147]. Bidirectional Ball did better. Removing survey reverses the mean difference vs. v27 to +0.000113. The corrected `television` counts against v27 are 0 wins, 5 ties and 4 losses across 9 combinations. This correction leaves the task mean unchanged. Every leave-one-task-out gap to general Ball was at least +0.010121.
+On `exam`, v28 scored 0.000240 below general Ball, with a 99% interval of [−0.005545, +0.005147]. Bidirectional Ball scored lower than either. Omitting `survey` reversed the mean difference from v27 to +0.000113. On `television`, v28 recorded 0 wins, 5 ties and 4 losses against v27 across 9 seed combinations. The gap to general Ball remained at least +0.010121 in every leave-one-task-out comparison.
 
 Across H through M, v28 scored 1.235725 vs. 1.235913 for v27, a difference of −0.000188. Across 24 tasks there were 14 wins, 1 tie and 9 losses. The 99% interval from 50,000 task resamples was [−0.000571, +0.000131]. Against matched-margin direct KL the counts were 12 wins, 1 tie and 11 losses. General Ball won all 24 tasks. On all of N and O, v28 scored 1.504995 and 1.504152, slightly below v27 but above Ball at 1.371145 and 1.368961. N and O reuse sources and were excluded as eight additional independent tasks.
 
@@ -206,7 +208,7 @@ Actual movement occurred in 44,595 first steps and 44,090 second steps. Independ
 
 Minimum margin change on P vs. v22 through v25 was at least $-2.67\times10^{-15}$ and maximum increase vs. v25 about 0.990. The largest per-step outflow fraction stayed below 0.486361 and log movement below 0.693145 with zero retransmission. Recomputing in reverse order produced zero row-level loss differences. Across all seeds on fixed P inputs, seven C++ and Python downstream paths agreed in row NLL within $1.78\times10^{-15}$.
 
-The two-step label oracle scored 0.8081675. Lifting only the increase cap gave a margin-only floor of 0.6387092. These are oracle limits. A particular trained Ball could be beaten mathematically, but the available information did not identify the right moves.
+The two-step oracle used the true label to reach 0.8081675 NLL. Removing the cap on margin increases lowered the floor to 0.6387092. Both bounds leave room to improve on the fitted Ball policy. Neither gives a rule for choosing a transfer before the label is known.
 
 ### 3.4 Sensitivity to cumulative protection from v22 through v27
 
@@ -225,7 +227,7 @@ $$
 x_i=\operatorname{clip}(c_i,\lambda\ell_i,\lambda u_i),\quad \sum_i x_i=1.
 $$
 
-Include the winner in this expression. Free coordinates remain at $c_i$. Boundary coordinates share the remaining mass in proportion to their bounds. This satisfies the first-order NLL conditions. Maximum first-order gain over every vertex direction in 4,096 random problems was below $3.98\times10^{-16}$. Direct KL reselected its blend with $b$. General Ball interpolates in log coordinates between a corrected target within the allowed radius around $p$ and $b$. All three methods received identical floor information and searched 96 validation candidates each.
+The expression includes the winner. Free coordinates remain at $c_i$. Boundary coordinates share the remaining mass in proportion to their bounds. This satisfies the first-order NLL conditions. Maximum first-order gain over every vertex direction in 4,096 random problems was below $3.98\times10^{-16}$. Direct KL reselected its blend with $b$. General Ball interpolates in log coordinates between a corrected target within the allowed radius around $p$ and $b$. All three methods received identical floor information and searched 96 validation candidates each.
 
 | Cumulative comparison | NLL | 99% interval for v28 minus comparator NLL |
 |---|---:|---:|
@@ -267,15 +269,15 @@ The original compact `lite_net` protocol reached 3.14× in three separate measur
 
 ### Cost of numerical safeguards
 
-Across 147,456 rows from H, I, J and L, v19 reached 1.299691 NLL. Archived v28 reached 1.276672476 and unguarded native v28 reached 1.276672476. Guarded outputs scored 1.276673289. Small changes in earlier probabilities motivated tightening margin increases to $[10^{-5},\log4-10^{-5}]$. The minimum gain over the archived reference was 0.00000569 with no winner changes or violations. The safeguard cost about 0.000000812 NLL. Acceleration therefore retained a small numerical cost. The tested error range may change with hardware or data.
+Across 147,456 rows from H, I, J and L, v19 reached 1.299691 NLL. Archived v28 reached 1.276672476 and unguarded native v28 reached 1.276672476. Guarded outputs scored 1.276673289. Small changes in earlier probabilities motivated tightening margin increases to $[10^{-5},\log4-10^{-5}]$. The minimum gain over the archived reference was 0.00000569 with no winner changes or violations. The safeguard cost about 0.000000812 NLL. This error range applies to the tested hardware and data.
 
-On this timing cohort, direct KL scored 1.277027 and general Ball 1.229605. The historical advantage over direct KL did not replicate on P. Keep these results separate from the primary P and cumulative comparisons.
+Direct KL scored 1.277027 on the timing cohort and general Ball scored 1.229605. The historical advantage over direct KL did not replicate on P.
 
 ## 5. Limitations and testable hypotheses
 
-The experiments verify cumulative margin protection, per-step outflow limits and the ban on retransmission. The feedback interventions quantify how the first transfer changes the second. The v26 protection path and the alternative v27 outputs remain the reference implementations.
+The cumulative policy met its margin floors and outflow limits. No recipient re-exported probability. The feedback experiments measured the effect of the first transfer on the second, with v26 and the three v27 outputs as references.
 
-Two constraints limit the attainable improvement. First, a wrong winner cannot lose probability. General Ball can reduce that probability. Second, with fixed donor and recipient totals, a single scalar reproduces the four-class coupling. An experiment with a better error estimator would need to supply it to the direct KL and Ball controls to separate estimation gains from transport gains.
+The margin floors prevent v28 from reducing the probability of a wrong winner. General Ball can make that correction. Separately, fixing the donor and recipient totals leaves at most one free parameter in the four-class coupling. A comparison using a new error estimator would have to give direct KL and Ball access to the same estimates to isolate any gain from transport.
 
 ### 5.1 Break-even condition for increasing winner probability
 

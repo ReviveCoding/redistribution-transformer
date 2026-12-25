@@ -1,4 +1,4 @@
-"""v0.1c. Both envelopes use the same admissible cuts and selection grid."""
+"""v0.1c two-step redistribution with feedback from the first transfer."""
 
 import itertools
 import numpy as np
@@ -8,13 +8,14 @@ from common.accelerator import pair_scores
 from common.experts import CHANNELS as CHANNELS
 from common.math_ops import sm, top, bound, box, margin
 
-M = ((np.arange(1, 15)[:, None] >> np.arange(4)) & 1).astype(float)
-D = (0.25, 0.5, 0.75)
-T = (0.0, 0.002)
-P = (1, 3)
+# All nonempty proper subsets of four classes. The winner mask leaves seven cuts.
+CUTS = ((np.arange(1, 15)[:, None] >> np.arange(4)) & 1).astype(float)
+SCALE_KEYS = (0.25, 0.5, 0.75)
+SMOOTHING_KEYS = (0.0, 0.002)
+POWERS = (1, 3)
 CAPS = (0.125, 0.25, 0.5)
 RATES = (2.0, 8.0)
-B = (0.0, 0.25, 0.5, 1.0)
+BLENDS = (0.0, 0.25, 0.5, 1.0)
 
 
 def norm(v):
@@ -22,25 +23,26 @@ def norm(v):
 
 
 def ordered(d, e):
-    """Monotone overlap. For 2 by 2 choose the small side when subtracting fractions."""
+    """Couple donors and recipients in class order. Only a 2 by 2 split has a free edge."""
     a = norm(d)
     b = norm(e)
-    F = a[:, :, None] * b[:, None, :]
-    mat = ((a > 0).sum(1) == 2) & ((b > 0).sum(1) == 2)
-    if mat.any():
-        rows = np.flatnonzero(mat)
-        u, v = np.where(a[rows] > 0)[1].reshape(-1, 2).T
-        w, z = np.where(b[rows] > 0)[1].reshape(-1, 2).T
-        l = a[rows, u]
-        r = a[rows, v]
-        j = b[rows, w]
-        k = b[rows, z]
-        diff = np.where(l + j <= r + k, l - j, k - r)
-        F[rows, u, w] = np.minimum(l, j)
-        F[rows, v, z] = np.minimum(r, k)
-        F[rows, u, z] = np.maximum(0.0, diff)
-        F[rows, v, w] = np.maximum(0.0, -diff)
-    return F
+    plan = a[:, :, None] * b[:, None, :]
+    two_by_two = ((a > 0).sum(1) == 2) & ((b > 0).sum(1) == 2)
+    if two_by_two.any():
+        rows = np.flatnonzero(two_by_two)
+        src0, src1 = np.where(a[rows] > 0)[1].reshape(-1, 2).T
+        dst0, dst1 = np.where(b[rows] > 0)[1].reshape(-1, 2).T
+        send0 = a[rows, src0]
+        send1 = a[rows, src1]
+        need0 = b[rows, dst0]
+        need1 = b[rows, dst1]
+        # Subtract the smaller pair to limit cancellation in the cross edge.
+        cross = np.where(send0 + need0 <= send1 + need1, send0 - need0, need1 - send1)
+        plan[rows, src0, dst0] = np.minimum(send0, need0)
+        plan[rows, src1, dst1] = np.minimum(send1, need1)
+        plan[rows, src0, dst1] = np.maximum(0.0, cross)
+        plan[rows, src1, dst0] = np.maximum(0.0, -cross)
+    return plan
 
 
 FAMILY = ("pair", "marginal", "static")
@@ -55,18 +57,20 @@ def pooled(E, w):
 
 
 def proposal(p, c, cap, power, mask, eta, limit=None):
-    u = p @ M.T
-    v = c @ M.T
+    mass = p @ CUTS.T
+    estimate = c @ CUTS.T
     if limit is not None:
-        v = np.maximum(v, limit @ M.T)
-    U = np.where(mask, u, 0.5)
-    V = np.where(mask, v, 0.5)
-    d = np.clip((U - V) / (U * (1.0 - V).clip(1.0e-30)), 0.0, cap)
-    g = -np.log1p(-d * U) + np.log1p(-d) * V
-    h = (np.maximum(g, 0.0) ** power) * mask
-    z = h / (h.sum(1, keepdims=True) + eta**power)
-    w = z / (1.0 - d * U)
-    out = p * (1.0 + (w * d * U).sum(1, keepdims=True) - (w * d) @ M)
+        estimate = np.maximum(estimate, limit @ CUTS.T)
+    base_mass = np.where(mask, mass, 0.5)
+    target_mass = np.where(mask, estimate, 0.5)
+    debit = np.clip(
+        (base_mass - target_mass) / (base_mass * (1.0 - target_mass).clip(1.0e-30)), 0.0, cap
+    )
+    gain = -np.log1p(-debit * base_mass) + np.log1p(-debit) * target_mass
+    score = (np.maximum(gain, 0.0) ** power) * mask
+    weights = score / (score.sum(1, keepdims=True) + eta**power)
+    scaled = weights / (1.0 - debit * base_mass)
+    out = p * (1.0 + (scaled * debit * base_mass).sum(1, keepdims=True) - (scaled * debit) @ CUTS)
     return out
 
 
@@ -75,98 +79,101 @@ def evidence(p, E):
     return (-ratio).clip(0), ratio.clip(0)
 
 
-def kick(p, c, cap, power, beta, risk, E, *, compare=True, cache=None):
+def first_transfer(p, c, cap, power, beta, risk, E, *, compare=True, cache=None):
+    """Return the intermediate distribution, eligible cuts and expert messages."""
     if cache is None:
-        mask = M[:, p.argmax(1)].T == 0.0
-        proposal1 = proposal(p, c, cap, power, mask, risk)
+        mask = CUTS[:, p.argmax(1)].T == 0.0
+        first = proposal(p, c, cap, power, mask, risk)
         minus, plus = evidence(p, E)
     else:
-        mask, proposal1, minus, plus = cache
-    x = (1.0 - beta) * p + beta * proposal1
-    # Each unit tracks the expert-specific evidence for removing mass at its source and adding it at its destination.
+        mask, first, minus, plus = cache
+    x = (1.0 - beta) * p + beta * first
     send = (p - x).clip(0)
     need = (x - p).clip(0)
     size = np.minimum(send.sum(1), need.sum(1))
     a = normalize(send)
     b = normalize(need)
-    # Unsigned evidence is bounded by 1 per expert. Ignore mere rounding motions.
-    coeff = (size / (size + 0.005))[:, None]
-    F = ordered(a, b)
-    coupling = F * size[:, None, None]
-    # Check the first transfer against the target including rounding error.
-    x_exec = p - coupling.sum(2) + coupling.sum(1)
-    if not np.max(abs(x_exec - x)) < 1e-9:
+    # Dampen feedback when the first step moves little mass.
+    damping = (size / (size + 0.005))[:, None]
+    plan = ordered(a, b)
+    coupling = plan * size[:, None, None]
+    reconstructed = p - coupling.sum(2) + coupling.sum(1)
+    if not np.max(abs(reconstructed - x)) < 1e-9:
         raise ArithmeticError("coupling mismatch")
-    pair = (minus * ((F @ plus.transpose(0, 2, 1)).transpose(0, 2, 1))).sum(2) * coeff
+    pair = (minus * ((plan @ plus.transpose(0, 2, 1)).transpose(0, 2, 1))).sum(2) * damping
 
-    eligible = mask & ((need > 0.0).astype(float) @ M.T == 0.0)
+    eligible = mask & ((need > 0.0).astype(float) @ CUTS.T == 0.0)
     if not compare:
         return x, eligible, {"pair": pair}
-    # Same first and second node information. Replacing the coupling with its independent product factorizes the message.
-    sep = (minus * a[:, None]).sum(2) * (plus * b[:, None]).sum(2) * coeff
+    # The independent coupling preserves the two marginals but drops edge identity.
+    independent = (minus * a[:, None]).sum(2) * (plus * b[:, None]).sum(2) * damping
 
-    # One scalar correction for a 2 x 2 disjoint coupling (all other support patterns have unique coupling).
+    # For two donors and two recipients, one scalar recovers the ordered coupling.
     def signed(a):
         i = np.argmax(a > 0.0, 1)
         j = 3 - np.argmax(a[:, ::-1] > 0.0, 1)
         return np.eye(4)[i] - np.eye(4)[j], a[np.arange(len(a)), i, None]
 
-    l, r = signed(a)
-    u, v = signed(b)
-    rho = np.minimum(r, v) - r * v
-    delta = ((a > 0).sum(1) == 2) & ((b > 0).sum(1) == 2)
-    compact = sep + coeff * delta[:, None] * rho * (minus * l[:, None]).sum(2) * (
-        plus * u[:, None]
-    ).sum(2)
+    src_sign, src_mass = signed(a)
+    dst_sign, dst_mass = signed(b)
+    rho = np.minimum(src_mass, dst_mass) - src_mass * dst_mass
+    two_by_two = ((a > 0).sum(1) == 2) & ((b > 0).sum(1) == 2)
+    compact = independent + (
+        damping * two_by_two[:, None] * rho
+        * (minus * src_sign[:, None]).sum(2)
+        * (plus * dst_sign[:, None]).sum(2)
+    )
     if not abs(compact - pair).max() < 1e-8:
         raise ArithmeticError("pair message mismatch")
-    msg = {
+    messages = {
         "pair": pair,
-        "marginal": sep,
+        "marginal": independent,
         "direct": compact,
-        "static": np.zeros_like(sep),
-        "static2": np.zeros_like(sep),
+        "static": np.zeros_like(independent),
+        "static2": np.zeros_like(independent),
     }
-    return x, eligible, msg
+    return x, eligible, messages
 
 
 def finish(p, c, E, w, shared, cap, power, beta, eta, mode, reverse=False):
     if beta == 0.0:
         return p
-    x, eligible, msg = shared
-    r = normalize(w * np.exp(((-1.0 if reverse else 1.0) * eta) * msg[mode]))
-    h = pooled(E, r)
-    # Reprice every next cut using the larger donor probability across c and h.
-    # Thus neither c nor h can expect a loss in this second step.
+    x, eligible, messages = shared
+    weights_after = normalize(w * np.exp(((-1.0 if reverse else 1.0) * eta) * messages[mode]))
+    updated_mix = pooled(E, weights_after)
+    # The larger donor mass gives the lower expected gain across the two estimates.
     y = (1.0 - beta) * x + beta * proposal(
-        x, h, cap, power, eligible, 0.003 if mode == "static2" else 0.001, c
+        x, updated_mix, cap, power, eligible, 0.003 if mode == "static2" else 0.001, c
     )
     return y
 
 
 def weights(w, n):
-    five = np.r_[np.ones(5) * 0.2, 0.0]
-    return [np.broadcast_to(a, (n, 6)) for a in [five, 0.5 * (five + w)]]
+    equal_prior = np.r_[np.ones(5) * 0.2, 0.0]
+    return [
+        np.broadcast_to(prior, (n, 6)) for prior in [equal_prior, 0.5 * (equal_prior + w)]
+    ]
 
 
 def _grid(p, E, w, *, compare=False, chosen=None, unique=True):
-    # Same candidate order as the full grid. All beta=0 entries are identical.
-    mask = M[:, p.argmax(1)].T == 0.0
+    # All zero-blend candidates return p. Keep the first to preserve tie order.
+    mask = CUTS[:, p.argmax(1)].T == 0.0
     minus, plus = evidence(p, E)
-    for a, u in enumerate(weights(w, len(p))):
-        c = pooled(E, u)
-        for cap, power in itertools.product(CAPS, P):
-            if chosen is not None and tuple(chosen[:3]) != (a, cap, power):
+    for prior_id, prior in enumerate(weights(w, len(p))):
+        mixture = pooled(E, prior)
+        for cap, power in itertools.product(CAPS, POWERS):
+            if chosen is not None and tuple(chosen[:3]) != (prior_id, cap, power):
                 continue
-            first = proposal(p, c, cap, power, mask, 0.001)
-            for beta in B:
-                base = (a, cap, power, beta)
+            first = proposal(p, mixture, cap, power, mask, 0.001)
+            for beta in BLENDS:
+                base = (prior_id, cap, power, beta)
                 if chosen is not None and tuple(chosen[:4]) != base:
                     continue
                 if unique and chosen is None and beta == 0 and base != (0, 0.125, 1, 0.0):
                     continue
-                sh = kick(
-                    p, c, cap, power, beta, 0.001, E, compare=compare, cache=(mask, first, minus, plus)
+                state = first_transfer(
+                    p, mixture, cap, power, beta, 0.001, E,
+                    compare=compare, cache=(mask, first, minus, plus),
                 )
                 for eta in RATES:
                     key = base + (eta,)
@@ -174,102 +181,105 @@ def _grid(p, E, w, *, compare=False, chosen=None, unique=True):
                         continue
                     if unique and chosen is None and not beta and eta != 2.0:
                         continue
-                    yield key, u, c, sh
+                    yield key, prior, mixture, state
 
 
 def limit(z, ceiling):
     return z if ceiling is None else sm(-np.minimum(margin(z), ceiling))
 
 
-def select2(p, E, w, y, *, family=FAMILY, ceiling=None):
+def select_policies(p, E, w, y, *, family=FAMILY, ceiling=None):
+    """Select the lowest-risk policy for each feedback rule in validation order."""
     if len(p) != TRAIN or len(y) != TRAIN:
         raise ValueError("invalid validation split")
-    h = -np.log(p[ROWS, y])
+    baseline = -np.log(p[ROWS, y])
     best = dict.fromkeys(family, np.inf)
-    args = {}
-    for key, u, c, sh in _grid(p, E, w, compare=tuple(family) != ("pair",)):
-        a, cap, power, beta, eta = key
+    policies = {}
+    for key, prior, mixture, state in _grid(p, E, w, compare=tuple(family) != ("pair",)):
+        _, cap, power, beta, eta = key
         for mode in family:
             kind = "static2" if mode == "static" and eta == 8.0 else mode
-            z = limit(finish(p, c, E, u, sh, cap, power, beta, eta, kind), ceiling)
-            val = risk(-np.log(z[ROWS, y]), h)
-            if val < best[mode] - TIE:
-                best[mode] = val
-                args[mode] = key
-    return args
+            prediction = limit(
+                finish(p, mixture, E, prior, state, cap, power, beta, eta, kind), ceiling
+            )
+            score = risk(-np.log(prediction[ROWS, y]), baseline)
+            if score < best[mode] - TIE:
+                best[mode] = score
+                policies[mode] = key
+    return policies
 
 
-PROFILES = tuple(itertools.product(range(2), CAPS, P))
-PAIR_KEYS = ((0, CAPS[0], P[0], 0.0, RATES[0]),) + tuple(
-    (*profile, beta, eta) for profile in PROFILES for beta in B[1:] for eta in RATES
+PROFILES = tuple(itertools.product(range(2), CAPS, POWERS))
+PAIR_KEYS = ((0, CAPS[0], POWERS[0], 0.0, RATES[0]),) + tuple(
+    (*profile, beta, eta) for profile in PROFILES for beta in BLENDS[1:] for eta in RATES
 )
 
 
 def native_probabilities(p, E, w, y, ceiling):
     priors = weights(w, 1)
     table = np.array([(*priors[i][0], cap, power) for i, cap, power in PROFILES])
-    return pair_scores(p, E, table, B[1:], RATES, y, ceiling)
+    return pair_scores(p, E, table, BLENDS[1:], RATES, y, ceiling)
 
 
 def select_pair(p, E, w, y, ceiling=None):
-    q = native_probabilities(p, E, w, y, ceiling)
-    if q is not None:
+    probabilities = native_probabilities(p, E, w, y, ceiling)
+    if probabilities is not None:
         base = -np.log(p[ROWS, y])
-        scores = risk(-np.log(q), base)
-        # Keep the ordered tolerance rule instead of changing it to argmin.
-        # Resolve a close, non-identical contest with the reference operations.
-        dist = np.abs(scores - scores.min())
-        if not np.any((dist > 0.0) & (dist <= 4 * TIE)):
+        scores = risk(-np.log(probabilities), base)
+        # A near tie can change the selected policy. Recompute those grids in NumPy.
+        distance = np.abs(scores - scores.min())
+        if not np.any((distance > 0.0) & (distance <= 4 * TIE)):
             best = 0
-            for i, v in enumerate(scores):
-                if v < scores[best] - TIE:
+            for i, score in enumerate(scores):
+                if score < scores[best] - TIE:
                     best = i
             return PAIR_KEYS[best]
-    return select2(p, E, w, y, family=("pair",), ceiling=ceiling)["pair"]
+    return select_policies(p, E, w, y, family=("pair",), ceiling=ceiling)["pair"]
 
 
 def _check_steps(p, x, y, c):
-    q = np.arange(len(p))
-    j = p.argmax(1)
-    step = debit = 0.0
-    for m, n in [(p, x), (x, y)]:
-        ell = np.log(n / m)
-        gap = ell[q, j, None] - ell
-        step = max(step, gap.max())
-        debit = max(debit, (1.0 - n / m).max())
-        if not (gap.min() > -1.0e-9 and step <= np.log(2.0) + 1e-9 and debit <= 0.5 + 1.0e-9):
+    rows = np.arange(len(p))
+    top_class = p.argmax(1)
+    max_gap = max_fraction = 0.0
+    for before, after in [(p, x), (x, y)]:
+        log_ratio = np.log(after / before)
+        gap = log_ratio[rows, top_class, None] - log_ratio
+        max_gap = max(max_gap, gap.max())
+        max_fraction = max(max_fraction, (1.0 - after / before).max())
+        if not (gap.min() > -1.0e-9 and max_gap <= np.log(2.0) + 1e-9 and max_fraction <= 0.5 + 1.0e-9):
             raise ArithmeticError("invalid transport step")
-        if not abs(n.sum(1) - 1.0).max() < 1e-10:
+        if not abs(after.sum(1) - 1.0).max() < 1e-10:
             raise ArithmeticError("transport lost mass")
     gain = (np.log(y / p) * c).sum(1)
-    again = np.minimum((x - p).clip(0.0), (x - y).clip(0.0)).max()
-    if not (again < 1e-10 and gain.min() >= -1.0e-9):
+    reexport = np.minimum((x - p).clip(0.0), (x - y).clip(0.0)).max()
+    if not (reexport < 1e-10 and gain.min() >= -1.0e-9):
         raise ArithmeticError("re-export or negative expected gain")
-    return step, debit, again, gain.min()
+    return max_gap, max_fraction, reexport, gain.min()
 
 
 def apply(p, E, w, theta, ceiling=None):
-    """The selected pair only. Auditing extra controls is available in final2."""
-    a, cap, power, beta, eta = theta
+    """Apply the selected pair policy and check both transfers before clipping."""
+    prior_id, cap, power, beta, eta = theta
     if beta == 0.0:
         return limit(p.copy(), ceiling)
-    u = weights(w, len(p))[int(a)]
-    c = pooled(E, u)
-    sh = kick(p, c, cap, int(power), beta, 0.001, E, compare=False)
-    z = finish(p, c, E, u, sh, cap, int(power), beta, eta, "pair")
-    _check_steps(p, sh[0], z, c)
-    return limit(z, ceiling)
+    prior = weights(w, len(p))[int(prior_id)]
+    mixture = pooled(E, prior)
+    state = first_transfer(p, mixture, cap, int(power), beta, 0.001, E, compare=False)
+    prediction = finish(p, mixture, E, prior, state, cap, int(power), beta, eta, "pair")
+    _check_steps(p, state[0], prediction, mixture)
+    return limit(prediction, ceiling)
 
 
-def final2(p, E, w, args):
+def evaluate_controls(p, E, w, args):
+    """Compare feedback rules at fixed parameters and measure re-export and gain."""
     out = {}
-    diags = {}
+    diagnostics = {}
     for mode, params in args.items():
-        a, cap, power, beta, eta = params
-        u = weights(w, len(p))[a]
-        c = pooled(E, u)
-        sh = kick(p, c, cap, power, beta, 0.001, E)
-        x, eligible, msg = sh
+        prior_id, cap, power, beta, eta = params
+        prior = weights(w, len(p))[prior_id]
+        mixture = pooled(E, prior)
+        state = first_transfer(p, mixture, cap, power, beta, 0.001, E)
+        x, _, messages = state
         modes = [(mode, "static2" if mode == "static" and eta == 8.0 else mode)]
         if mode == "pair":
             modes.extend(
@@ -280,74 +290,87 @@ def final2(p, E, w, args):
                     ("reverse", "pair"),
                 ]
             )
-        for tag, typ in modes:
-            y = finish(p, c, E, u, sh, cap, power, beta, eta, typ, tag == "reverse")
+        for tag, feedback_mode in modes:
+            y = finish(
+                p, mixture, E, prior, state, cap, power, beta, eta, feedback_mode, tag == "reverse"
+            )
             out[tag] = y
-            step, debit, again, gain = _check_steps(p, x, y, c)
+            step, debit, reexport, gain = _check_steps(p, x, y, mixture)
             if tag == "pair":
-                diags = dict(
+                diagnostics = dict(
                     step=step,
                     debit=debit,
-                    reexport=again,
+                    reexport=reexport,
                     min_gain=gain,
-                    msg_error=abs(msg["pair"] - msg["direct"]).max(),
-                    message_changed=int((abs(msg["pair"] - msg["marginal"]).max(1) > 1.0e-10).sum()),
+                    msg_error=abs(messages["pair"] - messages["direct"]).max(),
+                    message_changed=int(
+                        (abs(messages["pair"] - messages["marginal"]).max(1) > 1.0e-10).sum()
+                    ),
                     active1=int((abs(x - p).max(1) > 1e-10).sum()),
                     active2=int((abs(y - x).max(1) > 1e-10).sum()),
                     norm=np.linalg.norm(
                         np.log(y / p) - np.log(y / p).mean(1, keepdims=True), axis=1
                     ).max(),
                 )
-    diag = dict(**diags)
-    for typ in ("direct", "fixed", "no_feedback", "reverse"):
-        err = abs(out["pair"] - out[typ])
-        diag[typ + "_diff"] = err.max()
-        diag[typ + "_count"] = int((err.max(1) > 1e-10).sum())
-    if not diag["direct_diff"] < 1.0e-9:
+    for feedback_mode in ("direct", "fixed", "no_feedback", "reverse"):
+        err = abs(out["pair"] - out[feedback_mode])
+        diagnostics[feedback_mode + "_diff"] = err.max()
+        diagnostics[feedback_mode + "_count"] = int((err.max(1) > 1e-10).sum())
+    if not diagnostics["direct_diff"] < 1.0e-9:
         raise ArithmeticError("control mismatch")
-    return out, diag
+    return out, diagnostics
 
 
 def target(c, tau, power, d):
-    # Free or projected direct model. 12 validation profiles per predictor.
-    g = {0.25: 0.8, 0.5: 1.0, 0.75: 1.2}[d]
-    t = 0.04 if tau else 0.0
-    return sm(g * np.log((1 - t) * c + t * 0.25) + (0.0 if power == 1 else 0.11) * (c - 0.25))
+    # Each predictor has 12 combinations of scale, smoothing and power.
+    scale = {0.25: 0.8, 0.5: 1.0, 0.75: 1.2}[d]
+    smoothing = 0.04 if tau else 0.0
+    return sm(
+        scale * np.log((1 - smoothing) * c + smoothing * 0.25)
+        + (0.0 if power == 1 else 0.11) * (c - 0.25)
+    )
 
 
 def candidates(p, m, E, w, chosen=None):
-    """Explicit research controls. They do not participate in pair selection."""
+    """Yield control predictions separately from the policy search."""
     ceiling = margin(p) + np.log(4.0)
-    for key, u, c, sh in _grid(
+    for key, prior, mixture, state in _grid(
         m, E, w, chosen=chosen["pair"] if chosen else None, compare=bool(chosen), unique=False
     ):
         _, cap, power, beta, eta = key
-        for typ in ("pair", "direct") if chosen else ("pair",):
-            z = finish(m, c, E, u, sh, cap, power, beta, eta, typ)
-            yield typ, key, limit(z, ceiling)
-    for i, u in enumerate(weights(w, len(p))):
-        c = pooled(E, u)
-        for d, tau, power in itertools.product(D, T, P):
-            key = (i, d, tau, power)
+        for mode in ("pair", "direct") if chosen else ("pair",):
+            projected = finish(m, mixture, E, prior, state, cap, power, beta, eta, mode)
+            yield mode, key, limit(projected, ceiling)
+    for prior_id, prior in enumerate(weights(w, len(p))):
+        mixture = pooled(E, prior)
+        for d, tau, power in itertools.product(SCALE_KEYS, SMOOTHING_KEYS, POWERS):
+            key = (prior_id, d, tau, power)
             if chosen and all(key != chosen[tag][:4] for tag in ["joint", "ball"]):
                 continue
-            a = target(c, tau, power, d)
-            z = box(p, m, a)
-            u0 = bound(p, top(p, a))
-            for b in B:
+            direct = target(mixture, tau, power, d)
+            projected = box(p, m, direct)
+            ball = bound(p, top(p, direct))
+            for blend in BLENDS:
                 for tag in ["joint", "ball"]:
-                    if chosen and key + (b,) != chosen[tag]:
+                    if chosen and key + (blend,) != chosen[tag]:
                         continue
-                    # Allow Ball to use the same envelope endpoint as the no-action choice.
-                    v = (
-                        (1.0 - b) * m + b * z
+                    # At zero blend both controls start at the margin envelope.
+                    prediction = (
+                        (1.0 - blend) * m + blend * projected
                         if tag == "joint"
-                        else sm((1 - b) * np.log(m) + b * np.log(u0))
+                        else sm((1 - blend) * np.log(m) + blend * np.log(ball))
                     )
-                    yield tag, key + (b,), v
+                    yield tag, key + (blend,), prediction
 
 
 def cumulative(p, m, E, w, y):
     ceiling = margin(p) + np.log(4.0)
     theta = select_pair(m[VALID], E[VALID], w, y[VALID], ceiling[VALID])
     return apply(m[TEST], E[TEST], w, theta, ceiling[TEST])
+
+
+# Names used by the original analysis scripts.
+kick = first_transfer
+select2 = select_policies
+final2 = evaluate_controls
+M, D, T, P, B = CUTS, SCALE_KEYS, SMOOTHING_KEYS, POWERS, BLENDS

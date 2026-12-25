@@ -1,4 +1,4 @@
-"""Limit worker count by task count, CPU affinity, free RAM and cgroup headroom."""
+"""Schedule independent model groups within the CPU and memory budget."""
 
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from multiprocessing import get_context
@@ -24,13 +24,13 @@ def _mem_available():
 
 def available_mib():
     estimates = [_mem_available()]
-    groups = Path("/sys/fs/cgroup")
+    cgroup = Path("/sys/fs/cgroup")
     for limit, current in (
         ("memory.max", "memory.current"),
         ("memory/memory.limit_in_bytes", "memory/memory.usage_in_bytes"),
     ):
         try:
-            free = int((groups / limit).read_text()) - int((groups / current).read_text())
+            free = int((cgroup / limit).read_text()) - int((cgroup / current).read_text())
             estimates.append(max(0, free // MIB))
         except (OSError, ValueError):
             pass
@@ -38,7 +38,7 @@ def available_mib():
 
 
 def worker_count(jobs, count, cpus, available, per_worker, budget=None):
-    """A budget is a cap on worker estimates, not an OS memory limit."""
+    """Use memory estimates in MiB to size the pool, with a minimum of one worker."""
     requested = cpus if jobs == "auto" else int(jobs)
     if min(requested, cpus, per_worker) < 1 or (budget is not None and budget < 1):
         raise ValueError("positive job count and memory budget required")
@@ -55,9 +55,8 @@ def worker_count(jobs, count, cpus, available, per_worker, budget=None):
 
 def dispatch_plan(jobs, count, cpus, available, budget, frozen):
     workers = worker_count(jobs, count, cpus, available, 64 if frozen else 256, budget)
-    # Only native inference releases the GIL for most computation. With a
-    # small budget, threads share the interpreter and one read-only library.
-    # Never apply this policy to CatBoost training or to explicit job counts.
+    # Frozen inference releases the GIL. Threads can share the interpreter and
+    # compiled library when the memory budget would limit the process pool.
     if frozen and jobs == "auto" and workers < min(count, cpus, 4):
         reserve = 48
         remaining = None if budget is None else max(1, budget - reserve)

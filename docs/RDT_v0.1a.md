@@ -6,21 +6,21 @@ December 24, 2026 · Evaluation M · Single-row CPU inference · Decision rules 
 
 ## 1. Main results
 
-v26 sets a joint target for the three competing classes and reaches it in two transfers with minimum total mass. All reference margins held on M. Better allocation among competitors did not yield lower overall NLL than general Ball or the full set of reoptimized controls. Restoring the optimization omitted by the earlier shortcut eliminated the additional deployment loss within numerical tolerance. The full inference path fell short of the 100× target.
+On Stage M, v26 improved the allocation of probability among the three losing classes. Raising the winner’s probability absorbed 97.8% of that gain. The resulting NLL difference from v25 was small enough that the paired interval included zero. The two transfers reached the target with minimum total movement and preserved every reference margin.
 
-| Claim tested | Observation | Verdict |
-|---|---|---|
-| Preserve every winner-to-competitor log margin from v22 through v25 | 24 tasks, 663,552 repeated outputs and zero violations at tolerance $10^{-8}$ | Passed |
-| Replacing only the competitor distribution on new data | NLL fell by 0.010054 relative to the control matched to the v26 winner probability | Conditional effect confirmed |
-| Overall NLL improvement over v25 | 1.511692 to 1.511469. The 99% interval includes zero. | Inconclusive |
-| General Ball with the same information and search budget | Ball reached 1.382399. v26 was 0.129071 higher. | Target missed |
-| Reoptimized margin-preserving controls | 0.000192 below base and 0.000163 below local. 0.000180 above direct projection. | All inconclusive |
-| Same deployment formula for v26 before and after acceleration | Maximum absolute row difference below $3.42\times10^{-10}$ over 147,456 cases | Numerical equivalence passed |
-| Full single-row speed with the same C++ input processing as v19 | Mean 11.39× on H, I, J and 6.14× on L. With prior acceleration also available to v19, 3.39× and 2.58×. | Below 100× |
+| Comparison | Result |
+|---|---|
+| Winner-to-competitor log margins from v22 through v25 | Across 24 tasks and 663,552 repeated outputs, no margin fell by more than $10^{-8}$. |
+| Competitor probabilities at fixed winner probability | NLL fell by 0.010054 relative to the control with the same winner probability as v26. |
+| Overall NLL on M | Mean NLL fell from 1.511692 to 1.511469. The 99% interval for the difference included zero. |
+| General Ball with the same information and search budget | Ball scored 1.382399, lower than v26 by 0.129071. |
+| Reoptimized margin-preserving controls | v26 scored 0.000192 below base, 0.000163 below local and 0.000180 above direct projection. All three intervals included zero. |
+| Original and accelerated deployment formulas | Restoring the optimization omitted by the shortcut brought the maximum absolute row difference below $3.42\times10^{-10}$ over 147,456 cases. |
+| Single-row latency relative to v19 | With common C++ input processing, speedups averaged 11.39× on H, I and J and 6.14× on L. When v19 also used the accelerated prior, the ratios fell to 3.39× and 2.58×. |
 
-On call volume, preserving the margins sets a mean NLL floor of 2.816285 even with known labels, unlimited transfers and no radius constraint. General Ball reached 2.495377. All 9 seed combinations satisfy this inequality. The lower bound across M is 1.183528. The impossibility result applies to call volume and leaves the four-task mean open.
+On call volume, even a policy with access to the labels, unlimited transfers and no radius constraint has a mean NLL floor of 2.816285 if it preserves the margins. General Ball scored 2.495377. Its score was below the floor in all 9 seed combinations. The corresponding lower bound for M was 1.183528, leaving the four-task comparison open.
 
-The deployment baseline remained v25. The v26 guarantee concerns margin preservation and minimum mass moved. The NLL and 100× latency criteria for deployment were unmet. The measurements cover four-class calibration and CPU inference only. They exclude sequence prediction, training time and GPU throughput.
+The NLL comparisons and the 100× latency target did not justify replacing v25. The tests covered four-class calibration and CPU inference. They excluded sequence prediction, training time and GPU throughput.
 
 ## 2. Decomposition of the v25 loss difference
 
@@ -54,7 +54,7 @@ The second inequality follows from $\sum_i r_i e^{\ell_i}=1$. If $R\ne r$, then 
 
 The first-order term explains 93.9% of winner cost. In $\mathbb E[(h-I)t]=\mathbb E[h-I]\mathbb E[t]+\operatorname{Cov}(h-I,t)$, the product of means was +0.000364813 and covariance was +0.000412140. Mean winner probability exceeded observed accuracy by +0.06454 overall and +0.12014 among the 12,901 changed outputs. Larger movements coincided with greater overconfidence. This decomposition does not identify a causal training effect.
 
-Keeping the selected $R$ and using only $t_{\min}$ still costs +0.000829117 for the winner. The total difference becomes −0.000227012, worse by 0.000001313. This boundary minimizes feasible winner probability. The NLL optimum depends on the true distribution. Trimming excess increases alone offered little gain.
+Keeping the selected $R$ and using only $t_{\min}$ still costs +0.000829117 for the winner. The total difference becomes −0.000227012, worse by 0.000001313. This boundary minimizes feasible winner probability. The NLL optimum depends on the true distribution. Setting the increase to its feasible minimum therefore changed little.
 
 On L, v25 reached 1.188916 NLL, 0.000195 below reoptimized base with a 99% interval of [−0.000553, +0.000225]. The +0.051522 gap to general Ball split into +0.023192 for the winner and +0.028330 for competitors. Conditional gains were measured against v24 or a control with matched winner probability. They do not imply better competitor allocation than Ball.
 
@@ -71,7 +71,7 @@ a=\operatorname{softmax}(\log t_0+\phi\Theta),\qquad
 b=(1-\rho)a+\rho t_0.
 $$
 
-Fit a multinomial logistic residual on 300 rows. Each softmax covariance has largest eigenvalue at most $1/2$ because the diagonal plus the absolute off-diagonal row sum is $2p_i(1-p_i)\le1/2$. Use $\tfrac12\Phi^\top\Phi+300\gamma I$ as a common upper bound for 12 updates. The implementation is a fixed 12-step approximation.
+The residual model fits multinomial logistic regression on 300 rows. The largest eigenvalue of each softmax covariance is at most $1/2$ because the diagonal plus the absolute off-diagonal row sum is $2p_i(1-p_i)\le1/2$. All 12 iterations use the same curvature bound $\tfrac12\Phi^\top\Phi+300\gamma I$. The fit stops after 12 updates.
 
 Parameterize three competitor variables relative to winner $j$ as follows.
 
@@ -106,7 +106,7 @@ $$
  \sum_i x_i=1,\quad 1\le\lambda\le4.
 $$
 
-The winner term makes the left sum strictly increasing and piecewise linear. It is at most 1 at 1 and at least 1 at 4, so the root is unique. Update the active set first. If normalization leaves a residual, sort the finite breakpoints to locate the exact interval. The outer function $F$ is convex as a supremum of linear functions, with subgradient $g_\tau=(b-a)^\top\log(x_\tau/p)$.
+The winner term makes the sum strictly increasing and piecewise linear. At the endpoints 1 and 4 the sum brackets 1, so the root is unique. If the active-set iterations leave a normalization error, the Python solver locates the root between sorted breakpoints. The outer function $F$ is convex as a supremum of linear functions, with subgradient $g_\tau=(b-a)^\top\log(x_\tau/p)$.
 
 Taking only the final point after 16 bisections sometimes produced negative expected gain under one estimate for tiny probabilities. A common log floor contributed. The final implementation logs the ratio directly. For an interior optimum it takes 22 bisections with bracket $[l,u]$ satisfying $g_l\le0\le g_u$ and uses
 
@@ -154,7 +154,7 @@ $$
  F_{ik}=\frac{d_i e_k}{\sum_l d_l}
 $$
 
-Use a zero matrix when the denominator vanishes. The intermediate point lies on the segment, so donors and recipients never switch roles. No received mass is sent again. Total outgoing mass equals $\tfrac12\|x-p\|_1$, the minimum capable of producing the change. Different edge lengths can give a separate cost objective for which this need not be optimal.
+A zero denominator corresponds to a zero transfer matrix. The intermediate point lies on the segment, so donors and recipients never switch roles. No received mass is sent again. Total outgoing mass equals $\tfrac12\|x-p\|_1$, the minimum capable of producing the change. Different edge lengths can give a separate cost objective for which this need not be optimal.
 
 Denote first and second node states by $U,V$ and initialize with $U=t_0,\ V=t_0^2+((t_0-q)^2+(t_0-\operatorname{softmax}z)^2)/4$. Apply $v_i U'_i=(w_i-d_i)U_i+\sum_k F_{ki}U_k$ separately to both states, tracking remaining original mass $K$. Summing proves conservation of weighted moments. The final probabilities blend the executed and untouched branches with weight $\beta$. The primary implementation logs states on the moving branch.
 
@@ -181,7 +181,7 @@ The sources came from rdatasets 0.2.10. The historical `new/README.md` records t
 
 Reoptimization followed the internally frozen `protocol.md`, `method.sha256` and `run_m.sh` without external preregistration. The first run stopped before total NLL aggregation when `demand_2602` failed a historical margin check. Row computations for age and climate had run. Viewing evaluation inputs during margin checks precludes treating M as untouched throughout. Evaluation scores did not change coefficients or selection.
 
-A v23 floor of $10^{-18}$ lifted a competitor near $9.41\times10^{-26}$. Computing $1-h$ in v24 also lost precision. The worst change in log margin from v22 through the original v25 was −16.17942. We capped only competitor-to-winner ratios exceeding the prior permitted maximum, then renormalized without labels. Counts of adjusted outputs were 378, 1,178 and 165 at v23, v24 and final v25, with possible overlap. Every comparator starts identically.
+A v23 floor of $10^{-18}$ lifted a competitor near $9.41\times10^{-26}$. Computing $1-h$ in v24 also lost precision. The worst change in log margin from v22 through the original v25 was −16.17942. We capped only competitor-to-winner ratios exceeding the prior permitted maximum, then renormalized without labels. Counts of adjusted outputs were 378, 1,178 and 165 at v23, v24 and final v25, with possible overlap. All comparators used the same corrected reference probabilities.
 
 Historical directories `base/untouched`, `base/legacy` and `precheck` held original branches, initial hashes, fits and the interruption record. All arrays in 12 primary and 12 state-experiment weight files matched across runs. A separate M-specific C++ check using stored prior probabilities reduced the maximum log error against the final corrected anchor from 0.00017180 in original v25 C++ to below $1.43\times10^{-14}$. This did not measure full deployment time on M.
 
@@ -219,7 +219,7 @@ Lower natural-log loss is better. Differences subtract each comparator from v26.
 | direct | 1.511290 | +0.000180 | [−0.000096, +0.000440] | 11·14·11 |
 | v25 | 1.511692 | −0.000222 | [−0.001272, +0.001051] | 11·16·9 |
 
-None of the five comparisons met the adoption rule. In 104,881 of 110,592 repeated outputs general Ball reduced at least one margin by more than $10^{-8}$. Winner-only plain reached 1.360509, so general Ball was not even the strongest comparator across all policies. Margin-preserving direct also had lower mean loss than v26.
+None of the five comparisons met the adoption rule. General Ball reduced at least one margin by more than $10^{-8}$ in 104,881 of 110,592 repeated outputs. The winner-only policy `plain` scored 1.360509, below general Ball. Among the margin-preserving methods, direct projection scored below v26.
 
 ### Winner and competitor terms
 
@@ -347,7 +347,7 @@ All 144 values and branch choices on 147,456 common inputs matched v25 bitwise. 
 
 AMD EPYC 9V74, Linux x86-64, g++ 14.2 and one CPU thread. With models resident, wall time ran from submitting one encoded row through shared computation, required prior transfers and corrections, and prediction return. It included Python boundaries and per-request arrays but excluded reads, encoding, compilation, training and initialization. Both paths include work outside C++. The v19 pair method in `serve.predict` shares the new common C++ computation. The v19 shared variant also shares the accelerated prior transport.
 
-For H, I and J we used 872 earlier model-stratified requests with population branch weights. L used 32 uniform requests from each of 12 models. We timed six paths three times per request and reversed order for three more, giving 45,216 observations on 1,256 unique model-request pairs. We warmed up first and divided means for mean speedup. Within each model and stratum, 5,000 resamples kept repeated requests together and census strata fixed. Intervals condition on request sampling, without independent hardware repetitions.
+For H, I and J we used 872 earlier model-stratified requests with population branch weights. L used 32 uniform requests from each of 12 models. We timed six paths three times per request and reversed order for three more, giving 45,216 observations on 1,256 unique model-request pairs. Speedup is the ratio of mean latencies after warm-up. Within each model and stratum, 5,000 resamples kept repeated requests together and census strata fixed. Intervals condition on request sampling, without independent hardware repetitions.
 
 | Segment | Shared C++ only | v19 | v19 shared | v26 before acceleration | v26 after acceleration |
 |---|---:|---:|---:|---:|---:|
@@ -396,7 +396,7 @@ Deployment and offline v26 differ in slack and input arithmetic. Deployment NLL 
 
 ## 9. Reproducibility and limits
 
-We assembled only retained files in a separate directory and rebuilt the required C++ dependencies. Four models from H, I, J and L verified shared computation and both v19 paths. We refit on saved M inputs and repeated selection, scoring, statistics and C++ checks. All 1,440 arrays in 87 files listed in `repeat26.csv` and corresponding CSV records matched. This tested replication on the same data.
+A separate build reproduced the shared computation and both v19 paths on four models from H, I, J and L. Repeating the fit, selection, scoring, statistical analysis and C++ checks on the saved M inputs reproduced all 1,440 arrays in the 87 files listed in `repeat26.csv` and the corresponding CSV records.
 
 ### Constraints on further comparisons
 

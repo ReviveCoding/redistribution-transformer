@@ -1,4 +1,4 @@
-"""v0.1b. The three constraints apply to the same mixture."""
+"""Free, winner-preserving and margin-preserving projections of one expert mixture."""
 
 from common.data import VALID, TEST
 from common.math_ops import joint, top, winner
@@ -30,6 +30,6 @@ def predict(p, h, y, modes=MODES, *, evaluation_only=False, keep_strict=False):
         out["free"] = free[rows]
     if "strict" in modes:
         beta = select(p[VALID], free[VALID], y[VALID])
-        include = slice(None) if keep_strict else rows
-        out["strict"] = strict(p[include], free[include], beta)
+        strict_rows = slice(None) if keep_strict else rows
+        out["strict"] = strict(p[strict_rows], free[strict_rows], beta)
     return out

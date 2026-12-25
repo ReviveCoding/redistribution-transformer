@@ -10,8 +10,8 @@ cache=yes
 usage() {
     printf '%s\n' \
         "Usage: bash verify.sh [OPTIONS] [MODE] [STAGE ...]" \
-        "Public checkout: use --demo for synthetic data. Other modes need the research archive." \
-        "With the archive: default refits and compares NLL. STAGE is H through P." \
+        "Use --demo with the public files. All other modes require the research archive." \
+        "The default mode refits the models and checks NLL for stages H through P." \
         "Options before MODE:" \
         "--jobs N|auto           parallel groups, default 1" \
         "--memory-mib N          budget for estimated worker memory" \
@@ -24,7 +24,7 @@ usage() {
         "--frozen [STAGE ...]    replay saved models (requires g++)" \
         "--suite                 refit, rebuild and audit with shared trees (requires g++)" \
         "--rebuild               reconstruct all 72 model packs" \
-        "--exact                 match pre-optimization probability bytes (Python only with --python)" \
+        "--exact                 compare probability bytes with archived hashes" \
         "--check                 test storage, geometry and available kernels" \
         "--grid                  compare all C++ and Python candidates (requires g++)" \
         "--profile [STAGE [N]]   time one stage serially, default P, 3 trials"
@@ -66,13 +66,13 @@ case "${1:-}" in
         done ;;
 esac
 if [[ "${1:-}" != --demo && ! -d common/prefix ]]; then
-    fail "This mode needs the separate research data. Run bash verify.sh --demo for the public example."
+    fail "Research archive missing. Run bash verify.sh --demo to use synthetic data."
 fi
 if [ "$backend" = auto ] && command -v g++ >/dev/null; then
-    d=$(mktemp -d)
-    trap 'rm -rf -- "$d"' EXIT
-    if [ "$cache" = no ]; then export RDT_CACHE_DIR="$d"; fi
-    RDT_KERNELS=$(python -m common.cache "$d")
+    build_dir=$(mktemp -d)
+    trap 'rm -rf -- "$build_dir"' EXIT
+    if [ "$cache" = no ]; then export RDT_CACHE_DIR="$build_dir"; fi
+    RDT_KERNELS=$(python -m common.cache "$build_dir")
     export RDT_KERNELS
 fi
 case "${1:-}" in

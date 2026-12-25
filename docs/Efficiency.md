@@ -1,6 +1,6 @@
 # Shared computation in RDT v0.1a–v0.1c
 
-The refit benchmark measures the cost of fitting each distinct training prefix once. The frozen benchmark loads stored policies and weights, then evaluates the experts once per input for all three seeds. The workloads differ, so their timings are reported separately.
+A refit trains once per distinct 600-row prefix. Frozen inference loads the stored weights and policies and shares each expert prediction across three seeds.
 
 ## 1. Runtime by workload
 
@@ -11,7 +11,7 @@ The refit benchmark measures the cost of fitting each distinct training prefix o
 | After consolidation, shared training prefixes | 40.48 | 36.95 | 33.82 | 36.95 | 2.42 |
 | Inference with saved coefficients and policies | 3.28 | 3.30 | 3.21 | 3.28 | Separate operation |
 
-The first three rows reuse the original a coefficients, refit b and c experts and select policies on validation data. The second row removes redundant operations. Training each common prefix once cut the third row by another 30.4% compared with separate stages. Row four skips training and search, so its ratio describes a different workload.
+The refit runs reused the v0.1a coefficients and selected v0.1b and v0.1c policies on validation data. After redundant operations were removed, sharing training prefixes across stages cut runtime by a further 30.4%. The last row omits training and selection.
 
 - AMD EPYC 9V74, Linux x86-64, Python 3.12.16, GCC 14.2.0, one logical core per worker. NumPy, SciPy and CatBoost used the versions in `requirements.txt`. Numerical libraries and CatBoost ran single-threaded.
 - Timings included input reads, returned predictions, probability and margin checks and lazy imports. They excluded startup, preloading, compilation, saving and comparing reference predictions and reading result tables. Shared-prefix and frozen runs used one process each. Separate stages used a process per stage. Ratios compare medians of three actual trials and depend on the environment.
@@ -19,16 +19,16 @@ The first three rows reuse the original a coefficients, refit b and c experts an
 
 ## 2. Shared computation
 
-| Component | Problem and change | Remaining work and rationale |
+| Component | Shared computation | Per-output computation |
 |---|---|---|
-| Common inputs and features | Three a seeds and the residual expert previously built features four times per input. `common/math_ops.py` now builds them once. | Stages with different evaluation rows load separately and share only the training prefix. |
-| v0.1a | Of 216 seed-specific fits, 116 have zero transport weight. These return the reference immediately. Unused moments and flow histories are diagnostic only. | Compute the maximin target and two transfers only for active policies. `realize(..., audit=True)` retains the transfer trace. |
-| v0.1b | Free, winner-preserving and strict variants share six experts and a mixture. Compute only the requested projections. | The free variant can change the winner. Winner preservation and full margin protection have different feasible sets. |
-| v0.1c | Both variants share a two-step search. Of 96 combinations, 24 with β=0 do nothing. Evaluating only the first of these leaves 73 scores per path. | The cumulative variant has its own envelope and initial distribution, so selection runs separately. Use `select2`, `final2` and `candidates` for controls. |
-| Integrated checks | 108 inputs use 72 training prefixes. Removed 12 repeated fits across H, I, J, L and P and 24 across M, N and O. | Combine different evaluation rows, then split them by original stage. Fit and select on the first 600 rows only. |
-| C++ | Active c used to recalculate b experts. Shared headers now implement features, experts, probability operations, winner projection and bounds. | Retain the single-row and policy comparison interfaces. A separate multi-seed function evaluates experts once for three seeds. |
+| Common inputs and features | The three v0.1a seeds and the residual expert previously built separate feature matrices. `common/math_ops.py` now builds them once. | Stages with different evaluation rows load separately and share only the training prefix. |
+| v0.1a | Of 216 seed-specific fits, 116 have zero transport weight. These return the reference immediately. Moments and flow histories are optional diagnostics. | Only active policies compute the maximin target and two transfers. `realize(..., audit=True)` retains the transfer trace. |
+| v0.1b | The free, winner-preserving and strict variants share six experts and a mixture. The caller selects which projections to compute. | The free variant can change the winner. Winner preservation and full margin protection have different feasible sets. |
+| v0.1c | Both variants share a two-step search. Of 96 combinations, 24 with β=0 do nothing. Evaluating only the first of these leaves 73 scores per path. | The cumulative variant has its own envelope and initial distribution, so selection runs separately. The control routines are `select_policies`, `evaluate_controls` and `candidates`. The original names `select2` and `final2` remain available. |
+| Integrated checks | Sharing 72 training prefixes across 108 inputs eliminated 12 repeated fits across H, I, J, L and P and 24 across M, N and O. | The routine pools evaluation rows and returns results by stage. Fitting and selection use only the first 600 rows. |
+| C++ | An active v0.1c policy previously recomputed the v0.1b experts. Shared headers now implement features, experts, probability operations, winner projection and bounds. | The single-row and policy comparison interfaces are unchanged. A separate multi-seed function evaluates experts once for three seeds. |
 
-Each stage minimizes mean validation loss plus 0.4 times the standard error of paired differences against the reference. `common/selection.py` controls candidate order and the 10⁻¹² tie tolerance. A margin is the log probability ratio of the reference winner to each competitor. Cumulative inference starts from the largest margin per competitor across the reference, a, strict b and three historical paths. It therefore requires both a and strict b.
+The selection score in `common/selection.py` is mean validation loss plus 0.4 times the standard error of paired differences from the reference. The first candidate wins ties within 10⁻¹². A margin is the log probability ratio of the reference winner to each competitor. Cumulative inference starts from the largest margin per competitor across the reference, `a`, `b_strict` and three historical paths.
 
 ### Stage P runtime profile
 
@@ -56,11 +56,11 @@ We used the same `run_abc` interface for 180 model-seed combinations across H, I
 | c active | 27,136 | 5.595 | 3.088 | 1.81 |
 | Overall | 46,080 | 4.394 | 2.811 | 1.56 |
 
-Cells show medians of nine trial means per call. Active policies benefit more because experts run once instead of twice. The measurements cover five outputs after shared inputs are available. The study did not time raw preprocessing, the Transformer front end, GPU inference or full latency against v19.
+Each entry is the median of nine trial means per call. Active policies saved more time because both steps reused the expert predictions. The measurements cover five outputs after shared inputs are available. The study did not time raw preprocessing, the Transformer front end, GPU inference or full latency against v19.
 
 ## 4. Data integrity and output equivalence
 
-- Compressed inputs fell 18.58% from 88,068,046 to 71,706,075 bytes. This compares inputs alone. The model set grew from 48 C++ packs to 72 by adding 24.
+- Input compression reduced storage by 18.58%, from 88,068,046 to 71,706,075 bytes. This figure excludes the 24 additional C++ model packs that brought the total from 48 to 72.
 - The archive separates 72 training and validation prefixes by model and 36 sets of evaluation labels, identifiers and groups by stage and task. Each path retains distinct features and reference probabilities. Cross-seed and historical probabilities use XOR differences of floating-point bits. A float32 round trip restored the exact original bytes of x and the archive records its original dtype. Deduplication within each model left 146 of 288 weight matrices.
 - Sharing requires matching names and actual training prefixes. A common key requires identical array types, shapes and bytes. All 924 arrays across 108 reconstructed inputs matched the originals. `results/input_hashes.csv` stores their reference SHA-256 digests.
 - Policies train on the first 300 rows and use the next 300 for selection. Trees refit on the first 600 for evaluation. We compared 108 earlier mixture records and 180 C++ policies with the shared packs. Rebuilding all 72 packs of weights and policies gave the same result.
@@ -68,10 +68,10 @@ Cells show medians of nine trial means per call. Active policies benefit more be
 - During development, summation order changed tie decisions for 738 rows of `vietnam_2202` in a nearly uniform free mixture, or 2,214 cases across three seeds. The final frozen path recomputes mixtures in the original NumPy order if at least two probabilities lie within 8 machine epsilons of the maximum. It uses the same six experts without evaluation labels. Direct C++ calls retain C++ tie handling.
 - The five legacy outputs matched for all 552,960 single-row calls. A separate sample matched 1,080 a traces and 7,560 cases across seven c modes. Maximum first-order gain was below 3.98×10⁻¹⁶ in 4,096 optimality checks.
 
-Equivalence applies to the archived inputs and tested environment. This audit leaves predictive improvements and generalization open. Per-seed NLL values and historical findings remain unchanged.
+These comparisons measure reproducibility on the archived inputs. They do not estimate predictive performance on new tasks.
 
 ## 5. Benchmark records
 
-In `results/efficiency`, `python.csv` records run times and errors, `native.csv` records repeated calls and `profile.csv` breaks down P. Integrated runs in `python.csv` use one row for H through P. The `active` indicator in `native.csv` is 0 for inactive and 1 for active. Use `bash verify.sh --profile P 3` with the archive to repeat profiling. The package omits duplicate copies of the original source.
+In `results/efficiency`, `python.csv` records run times and errors, `native.csv` records repeated calls and `profile.csv` breaks down P. Integrated runs in `python.csv` use one row for H through P. The `active` indicator in `native.csv` is 0 for inactive and 1 for active. Use `bash verify.sh --profile P 3` with the archive to repeat profiling. The public repository contains the consolidated implementation.
 
 The original pre-consolidation RDT_v0.1abc.zip had SHA-256 `9e99718b583da4d177fc395c22499513d91a1705b84e8229f039a8071fc329b6`.

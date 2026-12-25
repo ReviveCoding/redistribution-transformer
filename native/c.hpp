@@ -32,8 +32,7 @@ inline V levy(V p, V c, V alt, int lock, double cap, int power, double cost) {
         p[k] *= 1. + gross / weight - charge[k] / weight;
     return p;
 }
-// A first transfer has two candidate feedback strengths. Its support and
-// six messages are shared by both evaluations.
+// Both feedback rates reuse the same intermediate probabilities, donor mask and messages.
 struct Feedback {
     V mid;
     int lock;
@@ -43,27 +42,27 @@ struct Feedback {
 
 inline Feedback feedback(V p, V mid, int j, const double *E, int mode) {
     V a{}, b{};
-    int send[4], receive[4], ns = 0, nr = 0, lock = 1 << j;
+    int send[4], receive[4], donors = 0, recipients = 0, lock = 1 << j;
     for (int i = 0; i < 4; i++) {
         if (p[i] > mid[i]) {
             a[i] = p[i] - mid[i];
-            send[ns++] = i;
+            send[donors++] = i;
         }
         if (p[i] < mid[i]) {
             b[i] = mid[i] - p[i];
-            receive[nr++] = i;
+            receive[recipients++] = i;
             lock |= 1 << i;
         }
     }
-    double sa = sum(a), sb = sum(b), size = std::min(sa, sb);
+    double sent_total = sum(a), received_total = sum(b), size = std::min(sent_total, received_total);
     Feedback info{mid, lock, size, {}};
     if (size > 0. && mode != 3) {
         for (int i = 0; i < 4; i++) {
-            a[i] /= sa;
-            b[i] /= sb;
+            a[i] /= sent_total;
+            b[i] /= received_total;
         }
-        // There are at most three nonzero transfers between disjoint
-        // sender and receiver supports on four nodes. Keep lexicographic order.
+        // An ordered coupling on four classes uses at most three edges.
+        // Iterate in class order to match the Python implementation.
         struct Edge {
             int from, to;
             double mass;
@@ -71,41 +70,42 @@ inline Feedback feedback(V p, V mid, int j, const double *E, int mode) {
         Edge edges[4];
         int count = 0;
         if (mode == 0) {
-            V A = a, B = b;
-            for (int u = 0; u < ns; u++)
-                for (int v = 0; v < nr; v++) {
+            V supply = a, demand = b;
+            for (int u = 0; u < donors; u++)
+                for (int v = 0; v < recipients; v++) {
                     int i = send[u], k = receive[v];
-                    double amount = std::min(A[i], B[k]);
+                    double amount = std::min(supply[i], demand[k]);
                     if (amount > 0)
                         edges[count++] = {i, k, amount};
-                    A[i] -= amount;
-                    B[k] -= amount;
+                    supply[i] -= amount;
+                    demand[k] -= amount;
                 }
         }
         for (int e = 0; e < 6; e++) {
-            V l{}, r{};
+            V negative{}, positive{};
             for (int i = 0; i < 4; i++) {
                 double v = E[4 * e + i], s = (v - p[i]) / (v + p[i]);
-                l[i] = std::max(0., -s);
-                r[i] = std::max(0., s);
+                negative[i] = std::max(0., -s);
+                positive[i] = std::max(0., s);
             }
             double msg = 0.;
             if (mode == 0) {
                 for (int h = 0; h < count; h++) {
                     const auto &edge = edges[h];
-                    msg += l[edge.from] * edge.mass * r[edge.to];
+                    msg += negative[edge.from] * edge.mass * positive[edge.to];
                 }
             } else {
                 double u = 0., v = 0.;
                 for (int i = 0; i < 4; i++) {
-                    u += a[i] * l[i];
-                    v += b[i] * r[i];
+                    u += a[i] * negative[i];
+                    v += b[i] * positive[i];
                 }
                 msg = u * v;
-                if (mode == 1 && ns == 2 && nr == 2) {
-                    double A = a[send[0]], B = b[receive[0]];
-                    msg += (std::min(A, B) - A * B) * (l[send[0]] - l[send[1]]) *
-                           (r[receive[0]] - r[receive[1]]);
+                if (mode == 1 && donors == 2 && recipients == 2) {
+                    double source = a[send[0]], destination = b[receive[0]];
+                    msg += (std::min(source, destination) - source * destination) *
+                           (negative[send[0]] - negative[send[1]]) *
+                           (positive[receive[0]] - positive[receive[1]]);
                 }
             }
             info.message[e] = msg;
@@ -116,20 +116,20 @@ inline Feedback feedback(V p, V mid, int j, const double *E, int mode) {
 
 inline V second(const Feedback &info, V c, const double *E, const double *prior, double cap, int power,
                 double beta, double eta, int mode) {
-    V h = c;
+    V updated = c;
     const auto &mid = info.mid;
     if (info.size > 0. && mode != 3) {
-        double total = 0., w[6];
+        double total = 0., weights[6];
         for (int e = 0; e < 6; e++) {
-            w[e] = prior[e] * std::exp(eta * info.message[e] * info.size / (info.size + .005));
-            total += w[e];
+            weights[e] = prior[e] * std::exp(eta * info.message[e] * info.size / (info.size + .005));
+            total += weights[e];
         }
         for (int i = 0; i < 6; i++)
-            w[i] /= total;
-        h = average(E, w);
+            weights[i] /= total;
+        updated = average(E, weights);
     }
-    return mixture(mid, levy(mid, h, c, info.lock, cap, power, mode == 3 && eta == 8. ? .003 : .001),
-                   beta);
+    const double cost = mode == 3 && eta == 8. ? .003 : .001;
+    return mixture(mid, levy(mid, updated, c, info.lock, cap, power, cost), beta);
 }
 inline V relay(V p, V c, int j, const double *E, const double *w, const double *theta, int mode) {
     const double cap = theta[1], beta = theta[3];
@@ -138,29 +138,29 @@ inline V relay(V p, V c, int j, const double *E, const double *w, const double *
     return second(feedback(p, mid, j, E, mode), c, E, w, cap, power, beta, theta[4], mode);
 }
 inline V projected(V p, V c, int j, const double *theta, int mode) {
-    double e = theta[1] == .25  ? .8
-               : theta[1] == .5 ? 1.
-                                : 1.2,
-           f = theta[2] > 0 ? .04 : 0., b = theta[4];
+    const double scale = theta[1] == .25 ? .8 : theta[1] == .5 ? 1. : 1.2;
+    const double smoothing = theta[2] > 0 ? .04 : 0.;
+    const double blend = theta[4];
     for (auto &v : c)
-        v = e * std::log((1. - f) * v + f * .25) + (theta[3] == 1 ? 0. : .11) * (v - .25);
+        v = scale * std::log((1. - smoothing) * v + smoothing * .25) +
+            (theta[3] == 1 ? 0. : .11) * (v - .25);
     c = sm(c);
     if (mode == 4)
-        return mixture(p, solve<true>(p, c, j), b);
+        return mixture(p, solve<true>(p, c, j), blend);
     if (mode == 6)
-        return mixture(p, c, b);
+        return mixture(p, c, blend);
 
     V x = locked(p, c, j, false);
     for (int i = 0; i < 4; i++)
         x[i] = std::log(x[i] / p[i]);
-    double mean = .25 * sum(x), norm = 0.;
+    double mean = .25 * sum(x), squared_norm = 0.;
     for (double &v : x) {
         v -= mean;
-        norm += v * v;
+        squared_norm += v * v;
     }
-    double t = b / std::max(1., std::sqrt(norm) / std::log(4.));
+    double step = blend / std::max(1., std::sqrt(squared_norm) / std::log(4.));
     for (int i = 0; i < 4; i++)
-        x[i] = std::log(p[i]) + t * x[i];
+        x[i] = std::log(p[i]) + step * x[i];
     return sm(x);
 }
 
@@ -181,7 +181,7 @@ inline void from_experts(V p, int j, const double *E, const double *mix, const d
     std::copy(y.begin(), y.end(), out + 5);
 #ifdef DIRECT_CONTROL
     if (mode >= 1 && mode <= 4) {
-        // No transport in the direct controls. Apply the identical deployment intervals.
+        // Apply the deployment bounds directly to the control endpoint.
         double base = std::log(y[j] / p[j]), z = 0.;
         for (int i = 0; i < 4; i++) {
             double g =
@@ -204,7 +204,7 @@ inline void from_experts(V p, int j, const double *E, const double *mix, const d
 }
 
 } // namespace replay28
-// Retain the stand-alone entry point for the original control experiments.
+// Single-row entry point for the archived control experiments.
 extern "C" void predict28full(const double *X, int n, const double *b, const double *p0,
                               const double *params, const double *mix, const double *theta, int mode,
                               double *out) {

@@ -1,4 +1,4 @@
-"""Fixed-parameter inference with checked model layout and a label-free numeric API."""
+"""Checked Python interface to the C++ inference kernels."""
 
 import ctypes as ct
 from dataclasses import dataclass
@@ -23,7 +23,7 @@ def _double(a):
 
 
 def _readonly(a):
-    # A prepared pack cannot be invalidated by later writes to the caller's arrays.
+    # Immutable backing bytes isolate the validated model from caller writes.
     return np.frombuffer(a.tobytes(), dtype=np.float64).reshape(a.shape)
 
 
@@ -37,7 +37,7 @@ class _Prepared:
         object.__setattr__(self, "pointers", tuple(a.ctypes.data for a in self.arrays))
 
     def __reduce__(self):
-        # A process-local pointer must never travel to another process.
+        # Rebuild ctypes pointers from the arrays in the receiving process.
         return type(self), (self.width, self.arrays, self.cumulative)
 
 
@@ -52,22 +52,22 @@ class Frozen:
         self.validate.restype = ct.c_int
 
     def prepare(self, pack):
-        """Validate a model once. Reuse the returned pack for repeated calls."""
+        """Validate the packed model and keep a read-only copy for inference."""
         arrays = tuple(_double(pack[k]) for k in ("flow", "params", "mix", "theta", "strict"))
         flow, params, mix, theta, strict = arrays
         seeds = len(SEEDS)
         if flow.ndim != 2:
             raise ValueError("expected a matrix of flow coefficients")
-        n = (flow.shape[1] - 2 - 4 * 29) // 12
+        width = (flow.shape[1] - 2 - 4 * 29) // 12
         if (
-            not 1 <= n <= 1_000_000
-            or flow.shape != (seeds, 2 + 4 * (3 * n + 29))
+            not 1 <= width <= 1_000_000
+            or flow.shape != (seeds, 2 + 4 * (3 * width + 29))
             or mix.shape != (6,)
             or theta.shape != (seeds, 5)
             or strict.shape != (seeds,)
             or params.ndim != 1
             or not all(np.isfinite(a).all() for a in arrays)
-            or self.validate(params.ctypes.data, len(params), n)
+            or self.validate(params.ctypes.data, len(params), width)
         ):
             raise ValueError("invalid packed model layout or coefficients")
         if (
@@ -75,20 +75,22 @@ class Frozen:
             or abs(mix.sum() - 1.0) > 1e-10
             or not np.isin(theta[:, 0], (0.0, 1.0)).all()
             or not np.isin(theta[:, 1], c.CAPS).all()
-            or not np.isin(theta[:, 2], c.P).all()
-            or not np.isin(theta[:, 3], c.B).all()
+            or not np.isin(theta[:, 2], c.POWERS).all()
+            or not np.isin(theta[:, 3], c.BLENDS).all()
             or not np.isin(theta[:, 4], c.RATES).all()
             or not ((strict >= 0) & (strict <= 1)).all()
             or not ((flow[:, :2] >= 0) & (flow[:, :2] <= 1)).all()
         ):
             raise ValueError("invalid mixture or policy")
-        extras = pack.get("cumulative")
-        if extras is not None:
-            extras = _double(extras)
-            if extras.shape != (seeds, 5) or not all(tuple(row) in c.PAIR_KEYS for row in extras):
+        cumulative = pack.get("cumulative")
+        if cumulative is not None:
+            cumulative = _double(cumulative)
+            if cumulative.shape != (seeds, 5) or not all(
+                tuple(row) in c.PAIR_KEYS for row in cumulative
+            ):
                 raise ValueError("invalid cumulative policy")
-            extras = _readonly(extras)
-        return _Prepared(n, tuple(map(_readonly, arrays)), extras)
+            cumulative = _readonly(cumulative)
+        return _Prepared(width, tuple(map(_readonly, arrays)), cumulative)
 
     def _call(self, inputs, model, mask, keep):
         rows, n = inputs[0].shape
@@ -110,8 +112,7 @@ class Frozen:
         return out, channels, status
 
     def _evaluate(self, d, model, mask, keep):
-        # Array owners stay live until C++ returns. C++ checks all numeric
-        # invariants in the inference call, even for an inactive policy.
+        # Hold references to the aligned arrays while C++ uses their pointers.
         inputs = tuple(np.ascontiguousarray(d[k], dtype=np.float64) for k in INPUTS)
         if not all(a.flags.aligned for a in inputs):
             inputs = tuple(_double(a) for a in inputs)
@@ -124,30 +125,29 @@ class Frozen:
             or inputs[4].shape != (3, rows, 4)
         ):
             raise ValueError("invalid feature shape")
-        out, E, ambiguous = self._call(inputs, model, mask, keep)
+        out, experts, ambiguous = self._call(inputs, model, mask, keep)
         if ambiguous:
-            # Restrict fallback to free rows where NumPy's summation
-            # order can affect the winning index.
-            i = 4 if mask & 1 else 0
-            free = out[0, :, i : i + 4]
-            close = (free.max(1, keepdims=True) - free <= 8 * np.finfo(float).eps).sum(1) > 1
-            if E is not None:
-                channels = E[close]
+            # Match NumPy reduction order where rounding could change the winning class.
+            offset = 4 if mask & 1 else 0
+            free = out[0, :, offset : offset + 4]
+            tied = (free.max(1, keepdims=True) - free <= 8 * np.finfo(float).eps).sum(1) > 1
+            if experts is not None:
+                channels = experts[tied]
             else:
-                subset = tuple(_double(a[close]) for a in inputs[:4]) + (_double(inputs[4][:, close]),)
+                subset = tuple(_double(a[tied]) for a in inputs[:4]) + (_double(inputs[4][:, tied]),)
                 _, channels, _ = self._call(subset, model, BITS["b_free"], True)
-            out[:, close, i : i + 4] = (
+            out[:, tied, offset : offset + 4] = (
                 np.ascontiguousarray(channels.transpose(0, 2, 1)) @ model.arrays[2]
             )
-        return out, E
+        return out, experts
 
     def evaluate(self, d, pack, cumulative=False):
-        """Original ABI. Six four-class blocks plus optional expert channels."""
+        """Return the six raw blocks in LAYOUT order and optional expert channels."""
         model = pack if isinstance(pack, _Prepared) else self.prepare(pack)
         return self._evaluate(d, model, FULL, cumulative)
 
     def select(self, d, pack, outputs):
-        """Only requested study outputs, each [3, rows, 4]. No evaluation labels."""
+        """Return each requested output as a (3, rows, 4) probability array."""
         model = pack if isinstance(pack, _Prepared) else self.prepare(pack)
         names = requested("P" if model.cumulative is not None else "H", outputs)
         needed = set(names)
@@ -157,23 +157,22 @@ class Frozen:
         if "c" in needed:
             needed.add("guarded")
         slots = [k for k in LAYOUT if k in needed]
-        # The cumulative starting point remains mandatory, even if every
-        # second-stage policy is inactive. In that case omit E entirely.
-        keep = cumulative and bool(model.cumulative[:, 3].any())
-        raw, E = self._evaluate(d, model, sum(BITS[name] for name in slots), keep)
+        # A zero cumulative blend still needs the margin floor but skips the experts.
+        keep_experts = cumulative and bool(model.cumulative[:, 3].any())
+        raw, experts = self._evaluate(d, model, sum(BITS[name] for name in slots), keep_experts)
         result = {name: raw[:, :, 4 * i : 4 * i + 4] for i, name in enumerate(slots)}
         if cumulative:
             result[EXTRA] = np.empty_like(result["a"])
         anchor = np.asarray(d["anchor"], dtype=np.float64)
         for k, p in enumerate(anchor):
             current = {name: values[k] for name, values in result.items()}
-            low = None
+            margin_floor = None
             if cumulative:
-                low = envelope(p, current["a"], current["b_strict"], d, k)
+                margin_floor = envelope(p, current["a"], current["b_strict"], d, k)
                 current[EXTRA][:] = c.apply(
-                    sm(-low), E, model.arrays[2], model.cumulative[k], margin(p) + np.log(4.0)
+                    sm(-margin_floor), experts, model.arrays[2], model.cumulative[k], margin(p) + np.log(4.0)
                 )
-            check(p, current, low)
+            check(p, current, margin_floor)
         return {name: result[name] for name in names}
 
     def predict_group(self, files, outputs=None):

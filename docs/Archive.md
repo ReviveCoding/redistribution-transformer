@@ -1,8 +1,8 @@
 # Experiment archive
 
-The commands below use the original input arrays and fitted model packs. The [public example](../README.md#quickstart) runs without these files.
+The [synthetic example](../README.md#quickstart) runs from a public checkout. The remaining commands require the original input arrays and fitted models.
 
-For the full experiment, run the commands from the extracted `RDT` directory. The test environment used Linux x86-64, Python 3.12.16, GCC 14.2.0 and the versions in `requirements.txt`.
+Run the commands from the extracted `RDT` directory. The experiments used Linux x86-64, Python 3.12.16, GCC 14.2.0 and the package versions in `requirements.txt`.
 
 ```bash
 sha256sum --quiet -c SHA256SUMS
@@ -27,15 +27,17 @@ bash verify.sh
 | `bash verify.sh --rebuild` | Rebuild weights and policies including a for 72 training prefixes and compare against stored values without overwriting them. |
 | `bash verify.sh --profile P 3` | Time the components of P three times and print results to standard output. |
 
-The default is one worker. Put `--jobs N`, `--jobs auto` or `--memory-mib N` before the mode. Parallelism depends on independent groups, logical CPUs and available memory at startup. The memory budget is an estimate. It always permits at least one worker. Profiling runs serially.
+The default is one worker. Put `--jobs N`, `--jobs auto` and any `--memory-mib N` option before the mode. The scheduler checks available CPUs, memory and independent model groups at startup. Even a small memory budget allows one worker. Profiling always runs serially.
 
-With g++, the build cache reuses libraries when sources, headers, compiler and flags match. Use `--expert-cache` to reuse CatBoost fits or omit it for independent training. The default cache is `$XDG_CACHE_HOME/rdt-v01` or `~/.cache/rdt-v01`. Set `RDT_CACHE_DIR` to a private directory or `--no-cache` to disable persistent caches. Use `--python` for NumPy selection. The `--frozen`, `--grid` and `--suite` modes require g++. See `bash verify.sh --help`.
+The build cache reuses a C++ library when its source, headers, compiler and flags match. By default, CatBoost fits are independent across runs. Pass `--expert-cache` to reuse them. Both caches live under `$XDG_CACHE_HOME/rdt-v01` or `~/.cache/rdt-v01`. Set `RDT_CACHE_DIR` to choose a private directory or pass `--no-cache` to disable persistent caching.
 
-Existing entry points include `python src/run.py P`, `python src/check.py` and `bash native/verify.sh P H I J L`. Without arguments, `native/verify.sh` checks P only. Use `verify.sh` to keep numerical libraries single-threaded during replication.
+Use `--python` for NumPy policy selection. The `--frozen`, `--grid` and `--suite` modes require `g++`. Run `bash verify.sh --help` for the full option list.
+
+The original entry points still work, including `python src/run.py P`, `python src/check.py` and `bash native/verify.sh P H I J L`. With no stage arguments, `native/verify.sh` checks P. The top-level `verify.sh` limits numerical libraries to one thread.
 
 ## Selective execution
 
-`src.run.predict` takes an input path and a stage letter and yields a seed, a dictionary of probability matrices with four columns and evaluation labels. Omit `outputs` for all available outputs. Selecting one path skips independent work for other paths. The cumulative variant still runs a and strict b to construct its margin floors.
+For each seed, `src.run.predict` yields the seed number, a dictionary of four-column probability matrices and the evaluation labels. Omitting `outputs` selects all available predictions. A request for `c_cumulative` also computes `a` and `b_strict` to establish the margin floors.
 
 ```python
 from common.data import paths, read_input
@@ -49,7 +51,7 @@ for seed, outputs, y in predict(f, "P", outputs=("b_winner", "b_free")):
 original_arrays = read_input(f)
 ```
 
-Reuse prepared weights for repeated inference. `Frozen.evaluate` retains the original output order. `Frozen.select` returns only requested outputs. Valid names are `a`, `b_winner`, `b_free`, `b_strict`, `c` and `c_cumulative`. The last requires historical probabilities available only for P.
+For repeated calls, prepare the model once. `Frozen.evaluate` returns the raw blocks in `LAYOUT` order. `Frozen.select` accepts `a`, `b_winner`, `b_free`, `b_strict`, `c` and `c_cumulative`. Only P has the historical probabilities needed for `c_cumulative`.
 
 ```python
 from common.cache import build

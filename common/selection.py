@@ -1,4 +1,4 @@
-"""Same validation-only criterion, candidate order and tie tolerance for all heads."""
+"""Paired validation risk and blend selection in grid order."""
 
 import numpy as np
 from .data import TRAIN
@@ -15,18 +15,23 @@ def risk(loss, baseline):
 
 
 def best_blend(p, t, y, *, offset=False):
-    # Score only the true-class column of the validation set.
-    a = p[ROWS, y]
-    b = t[ROWS, y]
+    # The two interpolation formulas preserve the rounding of the original fits.
+    reference = p[ROWS, y]
+    proposal = t[ROWS, y]
 
     def log(x):
         return -np.log(np.maximum(1.0e-30, x) if offset else x)
 
-    base = log(a)
+    base = log(reference)
     best = np.inf
     for beta in BLENDS:
-        v = risk(log(a + beta * (b - a) if offset else (1 - beta) * a + beta * b), base)
-        if v < best - TIE:
-            best = v
+        prob = (
+            reference + beta * (proposal - reference)
+            if offset
+            else (1 - beta) * reference + beta * proposal
+        )
+        score = risk(log(prob), base)
+        if score < best - TIE:
+            best = score
             choice = beta
     return best, choice

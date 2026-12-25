@@ -1,4 +1,4 @@
-"""Fit the five CatBoost models for one training prefix. No evaluation data in the cache."""
+"""Fit and cache the five CatBoost models for each training prefix."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,8 +26,8 @@ KINDS = ("Tree", "Offset", "Ordinal0", "Ordinal1", "Ordinal2")
 
 class SingleThreadClassifier(CatBoostClassifier):
     def get_feature_importance(self, *args, **kwargs):
-        # CatBoost 1.2.10 separately requests importances after fit. Its
-        # default there is all cores, even when training uses one thread.
+        # CatBoost 1.2.10 defaults to all cores for the post-fit importance pass,
+        # independently of the thread count used for training.
         if len(args) < 4:
             kwargs.setdefault("thread_count", 1)
         return super().get_feature_importance(*args, **kwargs)
@@ -40,7 +40,7 @@ def _fit(x, y, seed, baseline):
         labels = (y > int(kind[-1])).astype(int) if ordinal else y
         pool = Pool(x, label=labels, baseline=baseline if kind == "Offset" else None, thread_count=1)
         rounds = 65 if kind == "Offset" else 130
-        # There is no early stopping, external eval_set or best-model selection.
+        # Fixed-length fits only need the metric at the last iteration.
         model = SingleThreadClassifier(
             **PARAMETERS,
             iterations=rounds,
@@ -54,8 +54,8 @@ def _fit(x, y, seed, baseline):
 
 
 def model_key(x, y, seed, baseline):
-    h = hashlib.sha256()
-    h.update(
+    hasher = hashlib.sha256()
+    hasher.update(
         repr(
             (
                 seed,
@@ -70,17 +70,17 @@ def model_key(x, y, seed, baseline):
         ).encode()
     )
     for a in (x, y, baseline):
-        h.update(repr((a.shape, a.dtype.str)).encode())
-        h.update(a.tobytes(order="C"))
-    return h.hexdigest()
+        hasher.update(repr((a.shape, a.dtype.str)).encode())
+        hasher.update(a.tobytes(order="C"))
+    return hasher.hexdigest()
 
 
 def _read(path, temp):
     models = []
-    with ZipFile(path) as z:
+    with ZipFile(path) as archive:
         for kind in KINDS:
-            # Do not extract arbitrary archive paths or Python objects.
-            temp.write_bytes(z.read(kind))
+            # Read the named model into a local file with a fixed path.
+            temp.write_bytes(archive.read(kind))
             model = SingleThreadClassifier()
             model.load_model(str(temp), format="cbm")
             if model.tree_count_ != (65 if kind == "Offset" else 130):
@@ -90,7 +90,7 @@ def _read(path, temp):
 
 
 def fitted(x, y, seed, t, stats):
-    """The caller supplies exactly 300 or 600 training rows. Cache use is explicit."""
+    """Fit on 300 or 600 rows. RDT_EXPERT_CACHE=1 enables reuse across runs."""
     if len(x) != len(y) or len(y) != len(t):
         raise ValueError("inconsistent training rows")
     baseline = lp(t)
@@ -112,10 +112,10 @@ def fitted(x, y, seed, t, stats):
                 return models
         models = _fit(x, y, seed, baseline)
         stats["fits"] += len(models)
-        src = Path(tmp) / "expert.zip"
-        with ZipFile(src, "w") as z:
+        staged = Path(tmp) / "expert.zip"
+        with ZipFile(staged, "w") as archive:
             for kind, model in zip(KINDS, models, strict=True):
                 model.save_model(str(temp), format="cbm")
-                z.write(temp, kind)
-        publish(src, path, key)
+                archive.write(temp, kind)
+        publish(staged, path, key)
         return models

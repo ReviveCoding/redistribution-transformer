@@ -1,4 +1,4 @@
-"""Check original arrays, projection optimality, solver consistency and optional controls."""
+"""Regression tests for input reconstruction, projections, controls and native inference."""
 
 import sys
 import os
@@ -35,11 +35,11 @@ def check_storage():
         for entry in csv.DictReader(source):
             f = ROOT / "inputs" / entry["stage"] / (entry["model"] + ".npz")
             d = read_input(f)
-            h = hashlib.sha256()
+            hasher = hashlib.sha256()
             for k, a in sorted(d.items()):
-                h.update(str((k, a.dtype.str, a.shape)).encode())
-                h.update(a.tobytes())
-            if h.hexdigest() != entry["sha256"] or len(d) != int(entry["arrays"]):
+                hasher.update(str((k, a.dtype.str, a.shape)).encode())
+                hasher.update(a.tobytes())
+            if hasher.hexdigest() != entry["sha256"] or len(d) != int(entry["arrays"]):
                 raise ValueError(f)
             count += len(d)
     require(count == 924, "incomplete array set")
@@ -53,28 +53,30 @@ def check_paths():
     d["y"] = d["y"][:PREFIX].copy()
     d["stem"] = f.stem
     features = prepare(d)
-    h, w = experts(d, features)
-    E = np.stack([h[k] for k in CHANNELS], axis=1)
+    channels, mix_weights = experts(d, features)
+    expert_probs = np.stack([channels[k] for k in CHANNELS], axis=1)
     p = d["anchor"][0]
-    args = relay.select2(p[VALID], E[VALID], w, d["y"][VALID])
-    full, diag = relay.final2(p[TEST], E[TEST], w, args)
-    np.testing.assert_array_equal(full["pair"], relay.apply(p[TEST], E[TEST], w, args["pair"]))
+    policies = relay.select_policies(p[VALID], expert_probs[VALID], mix_weights, d["y"][VALID])
+    full, diag = relay.evaluate_controls(p[TEST], expert_probs[TEST], mix_weights, policies)
+    np.testing.assert_array_equal(
+        full["pair"], relay.apply(p[TEST], expert_probs[TEST], mix_weights, policies["pair"])
+    )
     require(diag["direct_diff"] < 1e-9, "direct control mismatch")
     require(
         set(full) == {"pair", "direct", "fixed", "no_feedback", "reverse", "marginal", "static"},
         "missing control",
     )
     model = load_pack(f.stem, full=True)
-    np.testing.assert_array_equal(args["pair"], model["theta"][0])
-    generate = list(predict(f, "P"))
-    for mode in generate[0][1]:
+    np.testing.assert_array_equal(policies["pair"], model["theta"][0])
+    predictions = list(predict(f, "P"))
+    for mode in predictions[0][1]:
         for (seed, part, targets), (seed2, all_results, _) in zip(
-            predict(f, "P", mode), generate, strict=True
+            predict(f, "P", mode), predictions, strict=True
         ):
             require(seed == seed2 and list(part) == [mode], "output selector")
             np.testing.assert_array_equal(truth, targets)
             np.testing.assert_array_equal(part[mode], all_results[mode])
-    first = generate[0][1]["a"]
+    first = predictions[0][1]["a"]
     inputs = (p[TEST], d["t"][TEST], d["q"][TEST], features.z[TEST], first)
     trace, history = realize(*inputs, audit=True)
     require(len(history) == 2, "transport trace")
@@ -83,33 +85,32 @@ def check_paths():
 
 
 def check_projection():
-
     rng = np.random.default_rng(245)
     p = sm(rng.normal(size=(4096, 4)))
-    g = rng.uniform(0, np.log(4.0), p.shape)
-    g[np.arange(len(p)), p.argmax(1)] = 0.0
-    m = sm(np.log(p) - g)
+    increments = rng.uniform(0, np.log(4.0), p.shape)
+    increments[np.arange(len(p)), p.argmax(1)] = 0.0
+    m = sm(np.log(p) - increments)
     c = sm(rng.normal(size=p.shape))
     z = box(p, m, c)
-    I = np.arange(len(p))
-    j = p.argmax(1)
-    r = []
-    for a in range(16):
-        u = np.where((np.arange(4) * 0 + a) >> (np.arange(4)) & 1, np.log(4.0), g)
-        u[I, j] = 0.0
-        v = sm(np.log(p) - u)
-        r.append(((c / z) * (v - z)).sum(1))
+    rows = np.arange(len(p))
+    top_class = p.argmax(1)
+    gains = []
+    for mask in range(16):
+        corner = np.where((mask >> np.arange(4)) & 1, np.log(4.0), increments)
+        corner[rows, top_class] = 0.0
+        vertex = sm(np.log(p) - corner)
+        gains.append(((c / z) * (vertex - z)).sum(1))
     require(
-        np.max(r) < 1e-10
+        np.max(gains) < 1e-10
         and (margin(z) - margin(m)).min() > -1e-10
         and (margin(z) - margin(p)).max() < np.log(4) + 1e-10,
         "KL projection or margin error",
     )
-    print("4096 cases: largest first-order gain", np.max(r))
+    print("4096 cases: largest first-order gain", np.max(gains))
 
 
 def check_ties():
-    # Tied maxima must choose the first maximum exactly once.
+    # Both projection paths follow NumPy's first-maximum tie rule.
     p = np.array([[0.4, 0.4, 0.1, 0.1], [0.1, 0.4, 0.1, 0.4], [0.25] * 4, [0.1, 0.3, 0.3, 0.3]])
     target = np.array(
         [[0.3, 0.4, 0.2, 0.1], [0.6, 0.1, 0.2, 0.1], [0.12, 0.13, 0.25, 0.5], [0.65, 0.1, 0.2, 0.05]]
@@ -122,8 +123,7 @@ def check_ties():
 
 def check_native(lib):
     model = Frozen(lib)
-    # Exercise both the full-tile and scalar remainder, including the uniform
-    # ensemble that was sensitive to summation order.
+    # A 65-row batch covers two 32-row tiles and the scalar tail.
     for stage, name in (("I", "vietnam_2202"), ("H", "life_2103"), ("P", "family_2101")):
         f = next(x for x in paths(stage) if x.stem == name)
         d = read_input(f, evaluation_only=True, metadata=False, history=False)
@@ -162,8 +162,8 @@ def check_native(lib):
 
 
 def _score_grid(p, E, w, y, upper, stored):
-    q = relay.native_probabilities(p, E, w, y, upper)
-    if q is None:
+    native_probs = relay.native_probabilities(p, E, w, y, upper)
+    if native_probs is None:
         raise RuntimeError("the full grid comparison requires compiled kernels")
     targets = []
     for i, (key, u, c, state) in enumerate(relay._grid(p, E, w)):
@@ -172,8 +172,8 @@ def _score_grid(p, E, w, y, upper, stored):
         targets.append(relay.limit(z, upper)[ROWS, y])
     reference = np.stack(targets)
     baseline = -np.log(p[ROWS, y])
-    before = risk(-np.log(reference), baseline)
-    after = risk(-np.log(q), baseline)
+    python_risk = risk(-np.log(reference), baseline)
+    native_risk = risk(-np.log(native_probs), baseline)
 
     def pick(scores):
         best = 0
@@ -183,33 +183,34 @@ def _score_grid(p, E, w, y, upper, stored):
         return relay.PAIR_KEYS[best]
 
     require(
-        pick(before) == pick(after) == tuple(stored) == relay.select_pair(p, E, w, y, upper),
+        pick(python_risk) == pick(native_risk) == tuple(stored) == relay.select_pair(p, E, w, y, upper),
         "policy mismatch",
     )
-    dp = float(np.max(abs(q - reference)))
-    ds = float(np.max(abs(before - after)))
-    require(dp < 1.0e-12 and ds < 1.0e-12, "candidate probability or risk mismatch")
-    return len(q), q.size, dp, ds
+    prob_error = float(np.max(abs(native_probs - reference)))
+    risk_error = float(np.max(abs(python_risk - native_risk)))
+    require(prob_error < 1.0e-12 and risk_error < 1.0e-12, "candidate probability or risk mismatch")
+    return len(native_probs), native_probs.size, prob_error, risk_error
 
 
 def _audit_group(files, *, shared=None):
     f = files[0]
     d = read_training(f)
     features = prepare(d)
-    h, w = experts(d, features, shared=shared)
-    E = np.stack([h[q][VALID] for q in CHANNELS], 1)
+    channels, mix_weights = experts(d, features, shared=shared)
+    expert_probs = np.stack([channels[name][VALID] for name in CHANNELS], 1)
     pack = load_pack(f.stem, full=True)
     y = d["y"][VALID]
     counts = []
     for k, p in enumerate(d["anchor"]):
-        counts.append(_score_grid(p[VALID], E, w, y, None, pack["theta"][k]))
+        counts.append(_score_grid(p[VALID], expert_probs, mix_weights, y, None, pack["theta"][k]))
         if f.parent.name == "P":
             first = flow.predict(d, k, pack["flow"][k], features)
-            strict = calibrated.strict(p, h["mix"], pack["strict"][k])
+            strict = calibrated.strict(p, channels["mix"], pack["strict"][k])
             low = envelope(p, first, strict, d, k)
             counts.append(
                 _score_grid(
-                    sm(-low[VALID]), E, w, y, margin(p[VALID]) + np.log(4.0), pack["cumulative"][k]
+                    sm(-low[VALID]), expert_probs, mix_weights, y,
+                    margin(p[VALID]) + np.log(4.0), pack["cumulative"][k],
                 )
             )
     return counts
@@ -222,17 +223,17 @@ def check_grid():
 
 def report_grid(all_rows):
     require(len(all_rows) == 252, "missing policy checks")
-    count, n, dp, ds = zip(*all_rows)
+    count, prob_counts, prob_errors, risk_errors = zip(*all_rows)
     print(
         len(all_rows),
         "policies",
         sum(count),
         "scores",
-        sum(n),
+        sum(prob_counts),
         "probabilities",
-        max(dp),
+        max(prob_errors),
         "max probability difference",
-        max(ds),
+        max(risk_errors),
         "max risk difference",
     )
 

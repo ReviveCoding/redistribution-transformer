@@ -3,7 +3,7 @@
 
 namespace rdt_selection {
 using namespace shared;
-// The projected cumulative policy uses log margins relative to the original reference.
+// For cumulative policies, cap log margins before reading the true-class probability.
 inline double probability(V v, int target, const double *ceiling) {
     if (!ceiling)
         return v[target];
@@ -14,8 +14,8 @@ inline double probability(V v, int target, const double *ceiling) {
 }
 } // namespace rdt_selection
 
-// Score all candidates with the same primitive operations as inference. The Python
-// caller supplies the grid and computes paired risk, in its original tie order.
+// Write one row per candidate, starting with the unmodified reference. Python
+// computes paired risk in this order to break ties consistently.
 extern "C" int score_pairs(int rows, int profiles, int blends, int rates, const double *p,
                            const double *E, const double *theta, const double *beta, const double *eta,
                            const int *labels, const double *ceiling, double *out) {
@@ -28,23 +28,24 @@ extern "C" int score_pairs(int rows, int profiles, int blends, int rates, const 
             return -2;
         const V ref = read4(p + 4 * i);
         const int j = std::max_element(ref.begin(), ref.end()) - ref.begin();
-        const double *edge = E + 24 * i;
+        const double *expert_probs = E + 24 * i;
         const double *upper = ceiling ? ceiling + 4 * i : nullptr;
-        auto *dest = out + i;
-        *dest = rdt_selection::probability(ref, target, upper);
+        auto *output = out + i;
+        *output = rdt_selection::probability(ref, target, upper);
         for (int a = 0; a < profiles; a++) {
-            const double *u = theta + 8 * a;
-            const double cap = u[6];
-            const int power = static_cast<int>(u[7]);
-            V c = average(edge, u);
-            V first = levy(ref, c, c, 1 << j, cap, power, .001);
+            const double *profile = theta + 8 * a;
+            const double cap = profile[6];
+            const int power = static_cast<int>(profile[7]);
+            V prior_mix = average(expert_probs, profile);
+            V first = levy(ref, prior_mix, prior_mix, 1 << j, cap, power, .001);
             for (int m = 0; m < blends; m++) {
                 const V mid = mixture(ref, first, beta[m]);
-                auto info = feedback(ref, mid, j, edge, 0);
+                auto info = feedback(ref, mid, j, expert_probs, 0);
                 for (int r = 0; r < rates; r++) {
-                    auto z = second(info, c, edge, u, cap, power, beta[m], eta[r], 0);
-                    dest += rows;
-                    *dest = rdt_selection::probability(z, target, upper);
+                    auto prediction = second(
+                        info, prior_mix, expert_probs, profile, cap, power, beta[m], eta[r], 0);
+                    output += rows;
+                    *output = rdt_selection::probability(prediction, target, upper);
                 }
             }
         }

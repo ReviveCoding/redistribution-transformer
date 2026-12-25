@@ -2,9 +2,9 @@
 
 [Quickstart](#quickstart) · [Results](#stage-p-results) · [Research reports](docs/) · [Release v0.1.0](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/v0.1.0)
 
-RDT adjusts the probabilities of a four-class classifier. The six output rules differ in whether they can change the top class and how much they can reduce its lead over each competitor.
+RDT adjusts four-class probabilities after classification. A correction can change the predicted class, keep it fixed, or prevent the log odds of the winner from falling against any of the other three classes.
 
-On [Stage P](results/scores.csv), two rules applied to the same expert mixture made identical top-class predictions on every row. Mean negative log-likelihood (NLL) was 1.146985 with the top class fixed and 1.164600 with all three margins protected. Both rules had 45.27% accuracy.
+On the four [Stage P tasks](results/scores.csv), `b_winner` and `b_strict` predicted the same class on every row. Both had 45.27% accuracy. Mean negative log-likelihood (NLL) rose from 1.146985 to 1.164600 when the correction also had to preserve all three margins.
 
 ## Quickstart
 
@@ -19,7 +19,7 @@ python -m pip install -r requirements.txt
 bash verify.sh --demo
 ```
 
-The [example](src/demo.py) uses 300 training rows, 300 validation rows and 65 test rows. It reports NLL and the number of top-class changes for each output. Only `b_free` allows a change.
+The [synthetic dataset](src/demo.py) has 300 training rows, 300 validation rows and 65 test rows. The script reports NLL and counts changes to the winning class across three anchors. Only `b_free` can change the winner.
 
 | Command | Checks |
 |---|---|
@@ -60,7 +60,7 @@ The cumulative variant also protects the largest historical margin against each 
 
 ## Stage P results
 
-Stage P comprises 12,288 held-out rows across four tasks. Each row contributes the mean NLL over nine seed combinations. The four task means carry equal weight. Lower NLL indicates better predictions.
+Stage P covers 12,288 held-out rows. We averaged NLL over nine seed combinations per row, then averaged the four task means with equal weights. Lower NLL is better.
 
 | Method | Output | Rule | Mean NLL |
 |---|---|---|---:|
@@ -77,13 +77,13 @@ Two-step redistribution (`c`) reduced mean NLL by 0.000251 relative to `b_strict
 
 ![Stage P differences in NLL between v0.1c and direct KL. Exam favors v0.1c, television favors direct KL, and the interval for the mean includes zero.](docs/stage-p.svg)
 
-The mean NLL difference (v0.1c minus direct KL) was +0.000133. The 99% interval [−0.000067, +0.000337] includes zero, so the comparison gives no clear advantage to either method. The interval uses 20,000 paired bootstrap samples of groups within each task, with tasks and seeds held fixed.
+The paired difference in NLL (v0.1c minus direct KL) was +0.000133. Its 99% interval [−0.000067, +0.000337] includes zero. We resampled groups within each task 20,000 times, holding tasks and seeds fixed.
 
 [Paired comparisons](results/c_P.csv) · [Seed-level scores](results/expected.csv) · [Group overlap checks](results/groups.csv) · [Study design and limitations](docs/RDT_v0.1c.md)
 
 ## CPU performance
 
-With model weights loaded, `Frozen.evaluate` took 20.386 µs per row, down from 92.323 µs in the preceding implementation (4.53×). Each call evaluated three seeds. These figures are medians of nine run averages. They exclude file reads, model setup, upstream predictions and cumulative post-processing.
+With weights in memory, `Frozen.evaluate` took 20.386 µs per row across three seeds, down from 92.323 µs in the preceding implementation (4.53×). Each value is the median of nine run means. Timing excludes file reads, model setup, upstream predictions and cumulative post-processing.
 
 [Timing records](results/efficiency/runtime_calls.csv) · [Benchmark protocol](docs/Runtime.md) · [C++ inference](native/all.cpp) · [Python interface](src/frozen.py)
 

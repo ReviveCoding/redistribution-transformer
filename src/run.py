@@ -1,4 +1,4 @@
-"""RDT v0.1. Evaluation labels never enter fitting or policy selection."""
+"""Refit and score RDT policies by training prefix."""
 
 import sys
 from pathlib import Path
@@ -17,7 +17,7 @@ from src import a, b, c
 
 
 def groups(stages):
-    """Files having the same stem reference the exact same prefix and model."""
+    """Group stages by model. Stage P supplies the history for cumulative margins."""
     by_name = {}
     for stage in stages:
         for f in paths(stage):
@@ -27,17 +27,17 @@ def groups(stages):
 
 
 def _pool(files, cumulative):
-    # P comes first if present. Only P needs the three historical margins.
-    d = read_input(files[0], metadata=False, history=cumulative)
-    d["stem"] = files[0].stem
-    truth = [d["y"][TEST].copy()]
-    d["y"] = d["y"][:PREFIX].copy()
+    # Keep evaluation labels separate before concatenating the feature blocks.
+    data = read_input(files[0], metadata=False, history=cumulative)
+    data["stem"] = files[0].stem
+    labels = [data["y"][TEST].copy()]
+    data["y"] = data["y"][:PREFIX].copy()
     if len(files) > 1:
         extra = [read_input(f, metadata=False, history=False, evaluation_only=True) for f in files[1:]]
-        truth.extend(other.pop("y") for other in extra)
+        labels.extend(other.pop("y") for other in extra)
         for k in ("x", "z", "q", "t", "anchor"):
-            d[k] = np.concatenate([d[k]] + [other[k] for other in extra], axis=int(k == "anchor"))
-    return d, truth
+            data[k] = np.concatenate([data[k]] + [other[k] for other in extra], axis=int(k == "anchor"))
+    return data, labels
 
 
 def _predict_group(files, outputs=None, *, shared=None):
@@ -45,43 +45,53 @@ def _predict_group(files, outputs=None, *, shared=None):
     cumulative = EXTRA in names
     need_a = "a" in names or cumulative
     need_c = "c" in names or cumulative
-    middle_modes = [m for m in b.MODES if "b_" + m in names or (m == "strict" and cumulative)]
-    d, truth = _pool(files, cumulative)
+    b_modes = [m for m in b.MODES if "b_" + m in names or (m == "strict" and cumulative)]
+    data, labels = _pool(files, cumulative)
     if need_a:
-        weights = load_pack(d["stem"])["flow"]
-    # A completely inactive a-only request needs no feature basis.
-    features = prepare(d) if (middle_modes or need_c or (need_a and weights[:, 1].any())) else None
-    if middle_modes or need_c:
-        h, w = experts(d, features, shared=shared)
+        flow = load_pack(data["stem"])["flow"]
+    # With all v0.1a blends at zero, prediction returns the anchors directly.
+    features = prepare(data) if (b_modes or need_c or (need_a and flow[:, 1].any())) else None
+    if b_modes or need_c:
+        channels, mix_weights = experts(data, features, shared=shared)
     if need_c:
-        E = np.stack([h[q] for q in CHANNELS], 1)
-    for k, seed in enumerate(SEEDS):
-        p = d["anchor"][k]
+        expert_probs = np.stack([channels[channel] for channel in CHANNELS], 1)
+    for seed_idx, seed in enumerate(SEEDS):
+        p = data["anchor"][seed_idx]
         out = {}
-        low = None
+        margin_floor = None
         if need_a:
-            first = a.predict(d, k, weights[k], features, slice(None) if cumulative else TEST)
+            a_probs = a.predict(
+                data, seed_idx, flow[seed_idx], features, slice(None) if cumulative else TEST
+            )
             if "a" in names:
-                out["a"] = first[TEST] if cumulative else first
-        if middle_modes:
-            middle = b.predict(p, h, d["y"], middle_modes, evaluation_only=True, keep_strict=cumulative)
-            for name, z in middle.items():
+                out["a"] = a_probs[TEST] if cumulative else a_probs
+        if b_modes:
+            b_outputs = b.predict(
+                p, channels, data["y"], b_modes, evaluation_only=True, keep_strict=cumulative
+            )
+            for name, z in b_outputs.items():
                 if "b_" + name in names:
                     out["b_" + name] = z[TEST] if cumulative and name == "strict" else z
         if "c" in names:
-            theta = c.select_pair(p[VALID], E[VALID], w, d["y"][VALID])
-            out["c"] = c.apply(p[TEST], E[TEST], w, theta)
+            theta = c.select_pair(p[VALID], expert_probs[VALID], mix_weights, data["y"][VALID])
+            out["c"] = c.apply(p[TEST], expert_probs[TEST], mix_weights, theta)
         if cumulative:
-            end = PREFIX + len(truth[0])
-            low = envelope(p[:end], first[:end], middle["strict"][:end], d, k)
-            out[EXTRA] = c.cumulative(p[:end], sm(-low), E[:end], w, d["y"])
+            end = PREFIX + len(labels[0])
+            margin_floor = envelope(
+                p[:end], a_probs[:end], b_outputs["strict"][:end], data, seed_idx
+            )
+            out[EXTRA] = c.cumulative(
+                p[:end], sm(-margin_floor), expert_probs[:end], mix_weights, data["y"]
+            )
         offset = 0
-        for f, y in zip(files, truth, strict=True):
+        for f, y in zip(files, labels, strict=True):
             stop = offset + len(y)
             block = {
                 name: out[name][offset:stop] for name in names if name != EXTRA or f.parent.name == "P"
             }
-            check(p[PREFIX + offset : PREFIX + stop], block, low[TEST] if EXTRA in block else None)
+            check(
+                p[PREFIX + offset : PREFIX + stop], block, margin_floor[TEST] if EXTRA in block else None
+            )
             yield f, seed, block, y
             offset = stop
 

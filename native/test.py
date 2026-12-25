@@ -1,4 +1,4 @@
-"""Replay fixed models, sharing one pack across every stage of each prefix."""
+"""Load one model per training prefix and score each stage with the C++ backend."""
 
 from functools import lru_cache, partial
 import os

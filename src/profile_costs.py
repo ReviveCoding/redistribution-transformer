@@ -1,4 +1,4 @@
-"""Measure exclusive elapsed time for one stage with the original refit protocol."""
+"""Measure the time spent in each stage of a serial refit."""
 
 import csv
 from collections import Counter
@@ -40,15 +40,15 @@ def measure(stage):
         (run, "envelope", "envelope"),
         (run, "check", "validation"),
     ]
-    with ExitStack() as ctx:
+    with ExitStack() as patches:
         for module, attr, name in parts:
-            ctx.enter_context(patch.object(module, attr, timed(name, getattr(module, attr))))
+            patches.enter_context(patch.object(module, attr, timed(name, getattr(module, attr))))
         start = perf_counter()
         for f in paths(stage):
             for _ in run.predict(f, stage):
                 pass
         total = perf_counter() - start
-    # The cumulative call also uses select_pair and apply. Attribute these only once.
+    # Cumulative prediction calls the same selection and application functions.
     times["c_both"] = times.pop("selection") + times.pop("apply") + times.pop("envelope", 0.0)
     times["other"] = total - sum(times.values())
     times["total"] = total
@@ -58,7 +58,7 @@ def measure(stage):
 if __name__ == "__main__":
     stage = sys.argv[1] if len(sys.argv) > 1 else "P"
     trials = int(sys.argv[2]) if len(sys.argv) > 2 else 3
-    # Import the training backend outside of timed regions.
+    # Exclude import time from the first trial.
     from importlib import import_module
 
     import_module("catboost")

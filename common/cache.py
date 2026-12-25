@@ -1,4 +1,4 @@
-"""Private, content-addressed cache. Publish completed entries atomically on Linux."""
+"""Cache compiled kernels and fitted trees by input digest."""
 
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,7 +21,7 @@ def directory(kind):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         stat = folder.stat()
         if folder.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o022:
-            raise PermissionError(f"Use a private cache directory: {folder}")
+            raise PermissionError(f"Expected a private cache owned by this user: {folder}")
     return path / kind
 
 
@@ -34,7 +34,7 @@ def digest(path):
 def locked(target):
     import fcntl
 
-    # One lock per entry, automatically released on process exit.
+    # Closing the file releases the lock even if the build fails.
     with target.with_suffix(".lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -60,17 +60,19 @@ def publish(src, path, key):
 
 def build_key(compiler, flags=FLAGS, root=ROOT):
     version = subprocess.check_output([compiler, "--version"])
-    h = hashlib.sha256(version)
-    tool = Path(compiler).resolve()
-    h.update(
-        repr((str(tool), tool.stat().st_mtime_ns, flags, platform.machine(), sys.platform)).encode()
+    hasher = hashlib.sha256(version)
+    executable = Path(compiler).resolve()
+    hasher.update(
+        repr(
+            (str(executable), executable.stat().st_mtime_ns, flags, platform.machine(), sys.platform)).encode(
+        )
     )
     for folder in (root / "native", root / "common/native"):
         for f in sorted(folder.iterdir()):
             if f.suffix in (".cpp", ".hpp", ".h"):
-                h.update(str(f.relative_to(root)).encode())
-                h.update(digest(f).encode())
-    return h.hexdigest()
+                hasher.update(str(f.relative_to(root)).encode())
+                hasher.update(digest(f).encode())
+    return hasher.hexdigest()
 
 
 def build(temporary=None):
@@ -88,9 +90,9 @@ def build(temporary=None):
         with locked(out):
             if not intact(out, key):
                 with TemporaryDirectory(dir=folder) as tmp:
-                    obj = Path(tmp) / "abc.so"
-                    compile_to(obj)
-                    publish(obj, out, key)
+                    library = Path(tmp) / "abc.so"
+                    compile_to(library)
+                    publish(library, out, key)
         return out
     except OSError as exc:
         if temporary is None:

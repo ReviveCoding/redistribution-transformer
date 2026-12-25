@@ -12,15 +12,15 @@ We compared the refit and frozen paths against their counterparts in the precedi
 | Frozen model verification including compilation | 5.091 s | 4.676 s | 8.1% | Unmeasured |
 | Frozen model verification excluding compilation | 3.278 s | 2.784 s | 15.1% | 1.147 s |
 
-Each cell is the median of three fresh processes, including Python startup, data loading and validation. Refitting uses stored a coefficients and re-estimates experts and policies for b and c. Reconstruction also rebuilds a and checks all 72 models. Frozen verification skips training and selection. Separate trials measured runs with and without compilation, so load affects the difference.
+Each cell reports the median of three fresh processes, including startup, loading and validation. A refit reuses the v0.1a coefficients and fits the experts and policies for v0.1b and v0.1c. Reconstruction also refits v0.1a and checks all 72 models. Frozen inference uses the saved parameters. Separate trials with and without compilation ran under different system loads.
 
-More workers trade memory for elapsed time. Excluding compilation, median peak summed RSS during refitting reached 172.6 MiB with one worker and 682.1 MiB with four. Use the default when memory is limited.
+During refitting, median peak RSS summed across processes rose from 172.6 MiB with one worker to 682.1 MiB with four, excluding compilation.
 
-For one frozen worker, peak RSS fell from 85.8 to 34.6 MiB excluding compilation. Including the compiler, it rose from 94.2 to 101.0 MiB. Reuse a single build when repeating checks.
+With one frozen worker, peak RSS fell from 85.8 to 34.6 MiB when reusing the library. Including compilation, it rose from 94.2 to 101.0 MiB.
 
 ## 2. Stage P timing breakdown
 
-Timed the same 12 P inputs, excluding compilation and module preloading. Values are medians of three alternating pairs. Each share is the median of within-trial fractions.
+We timed the same 12 inputs from P in three pairs of runs, alternating the order and excluding compilation and module loading. Each percentage is the median of the three within-run shares.
 
 | Component | Before | After | Share after optimization |
 |---|---:|---:|---:|
@@ -35,7 +35,7 @@ Timed the same 12 P inputs, excluding compilation and module preloading. Values 
 | Other | 0.0288 s | 0.0242 s | 0.5% |
 | Total for P | 6.9916 s | 4.8929 s | 100.0% |
 
-Time spent on c fell 79.5%. Expert computation, including CatBoost training, became the largest cost. An isolated rerun on identical P features used three rounds of 12 pairs with randomized order. Median total times were 3.316 s before and 3.329 s after. All 36 expert outputs and mixture weights matched. Evidence that sharing prediction Pools consistently shortens training was insufficient. Fit counts, tree depth, class handling and training data stayed fixed.
+The two v0.1c paths took 79.5% less time. Expert fitting and prediction then accounted for most of the runtime. In three randomized rounds of 12 paired tests on identical P features, median expert time was 3.316 s before and 3.329 s after sharing CatBoost prediction pools. All 36 pairs produced the same predictions and mixture weights. Sharing pools had no consistent timing benefit. The number of fits, tree depth, class handling and training data stayed fixed.
 
 ## 3. Single-row and batch processing
 
@@ -44,7 +44,7 @@ Time spent on c fell 79.5%. Expert computation, including CatBoost training, bec
 | C++ run_abc, 1 call, 1 seed | 2,809.6 ns | 2,717.5 ns | 3.3% | 9/9 |
 | Frozen.evaluate, 1 row, 3 seeds | 4,257.7 ns | 3,353.9 ns | 21.2% | 9/9 |
 
-For each of the 24 tasks in H through M, we used the first training seed. Single-row calls took every third row out of 3,072 for each of three downstream seeds. Batches used all 3,072 rows and all seeds together. Each of nine trials alternated the order for 73,728 calls and 73,728 batched rows. Single-row timings cover the inner C++ loop. Batch timings include Python conversion, preparation and checks. Both exclude file reads, compilation, upstream models and feature generation. Output counts differ, so dividing the rows would give a misleading speedup. The results establish neither 100× end-to-end speed over v19 nor GPU performance.
+For each of the 24 tasks in H through M, we used the first training seed. Single-row calls took every third row out of 3,072 for each of three downstream seeds. Batches used all 3,072 rows and all seeds together. Each of nine trials alternated the order for 73,728 calls and 73,728 batched rows. Single-row timings cover the inner C++ loop. Batch timings include Python conversion, preparation and checks. Both exclude file reads, compilation, upstream models and feature generation. The paths return different numbers of outputs. Neither timing measures full service latency against the 100× v19 target or GPU throughput.
 
 ## 4. Implementation and mathematical invariants
 
@@ -75,7 +75,7 @@ With reference (0.4, 0.4, 0.1, 0.1) and proposal (0.3, 0.4, 0.2, 0.1), the old P
 | Reconstruction | Compared coefficients, experts, mixtures and policies for 72 models. Absolute tolerance was 10⁻¹² for params, flow and mix, zero elsewhere. |
 | Projection and invalid inputs | Maximum first-order improvement below 3.98 × 10⁻¹⁶ across 4,096 KL projections. Truncated trees, invalid indices and NaNs were rejected. Processing 65 rows together matched splits of 1, 31 and 33 rows. |
 
-The equivalence test compares each implementation against its previous version on the archived inputs. Differences in floating-point evaluation order account for the small discrepancies between Python and C++ candidate scores. The test measures reproducibility on those inputs.
+The exact comparisons pair each implementation with its predecessor on the archived inputs. Python and C++ evaluate some sums in different orders, which accounts for the small differences in candidate scores.
 
 ## 6. Replication and reuse
 

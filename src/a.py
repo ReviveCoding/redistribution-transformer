@@ -1,4 +1,4 @@
-"""v0.1a. Minimax target and two transport steps."""
+"""v0.1a minimax targets and two-step transfers."""
 
 import numpy as np
 from common.data import TRAIN, VALID
@@ -19,19 +19,19 @@ def predict(d, k, w, features=None, rows=slice(None)):
         features = prepare(d)
     t = d["t"][rows]
     estimate = sm(lp(t) + features.design[rows] @ w[2:].reshape(-1, 4))
-    last = _transfer(p, t, d["q"][rows], features.z[rows], estimate, w[0])
-    return (1.0 - w[1]) * p + w[1] * last
+    transported = _transfer(p, t, d["q"][rows], features.z[rows], estimate, w[0])
+    return (1.0 - w[1]) * p + w[1] * transported
 
 
 def candidates(d, features, residual=None):
-    # All posterior seeds use the same validation design and ridge coefficients.
+    # The ridge fits do not depend on the anchor seed.
     for ridge in (0.006, 0.06, 0.6, 1.0e6):
-        w = (
+        coefficients = (
             residual
             if ridge == 0.06 and residual is not None
             else fit(features.design, d["t"], d["y"][:TRAIN], ridge)
         )
-        yield w, sm(lp(d["t"][VALID]) + features.design[VALID] @ w)
+        yield coefficients, sm(lp(d["t"][VALID]) + features.design[VALID] @ coefficients)
 
 
 def train(d, k, features=None, *, fits=None):
@@ -40,11 +40,11 @@ def train(d, k, features=None, *, fits=None):
     p = d["anchor"][k, VALID]
     t = d["t"][VALID]
     best = np.inf
-    for w, estimate in candidates(d, features) if fits is None else fits:
+    for coefficients, estimate in candidates(d, features) if fits is None else fits:
         for rho in (0.10, 0.80):
-            z = _transfer(p, t, d["q"][VALID], features.z[VALID], estimate, rho)
-            v, beta = best_blend(p, z, d["y"][VALID], offset=True)
-            if v < best - TIE:
-                best = v
-                result = np.r_[rho, beta, w.ravel()]
+            transported = _transfer(p, t, d["q"][VALID], features.z[VALID], estimate, rho)
+            score, beta = best_blend(p, transported, d["y"][VALID], offset=True)
+            if score < best - TIE:
+                best = score
+                result = np.r_[rho, beta, coefficients.ravel()]
     return result

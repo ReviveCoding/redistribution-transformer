@@ -4,13 +4,13 @@ December 24, 2026 · Evaluation N · Fixed v26 coefficients and margin constrain
 
 ## Primary comparisons
 
-The three tests use the same evaluation rows. Q1 compares v26 with standard calibrators, Q2 holds the margin constraints fixed, and Q3 measures sensitivity to the transfer path. None met the prespecified criterion for a performance advantage.
+Stage N used the same rows for all three comparisons. Temperature scaling gave lower NLL than v26. With margins held fixed, the interval for the difference from direct KL projection included zero. Rewiring transfers changed individual predictions without a consistent reduction in mean NLL.
 
-| Comparison | Result | Interpretation |
+| Test | Comparison | Result |
 |---|---|---|
-| Q1. Standard calibration | v26 1.506213, temperature scaling 1.045104, validation-selected calibrator 1.036984 | Standard calibration significantly better |
-| Q2. Matched margins | v26 minus direct KL projection, NLL +0.00002888, 99% interval [−0.00012975, +0.00018247] | No established advantage |
-| Q3. Explicit transport vs. a direct calculation | Changing donor and recipient connections altered 10,378 predictions. A direct formula reproduced final state-dependent probabilities within $6.94\times10^{-16}$. | Path sensitivity confirmed. No independent NLL gain established. |
+| Q1 | Standard calibration | Mean NLL was 1.506213 for v26, 1.045104 for temperature scaling and 1.036984 for the validation-selected calibrator. Both calibration methods significantly reduced NLL. |
+| Q2 | Matched margins | v26 minus direct KL projection gave +0.00002888 NLL, with a 99% interval of [−0.00012975, +0.00018247]. |
+| Q3 | Explicit transfers and direct computation | Changing donor and recipient connections altered 10,378 predictions. A direct formula reproduced the state-dependent probabilities within $6.94\times10^{-16}$. |
 
 Under the v25 margins, the mean NLL on N is bounded below by 1.175923, even with known labels and unlimited computation. Temperature scaling achieved 1.045104. This bound applies to the observed rows, reference probabilities and task weights. The general Ball score of 1.376236 lies above the bound, so the same argument cannot rule out an improvement over Ball.
 
@@ -34,10 +34,10 @@ Reconstructing the original seeds and rows gave maximum development errors below
 ### 1.2 Decision rules and reproducibility
 
 - Questions 1 and 2 use the primary v26 design A. Question 3 also tests design C, in which received state modifies the second transfer.
-- NLL uses natural logs. Differences are experimental minus control, so negative favors the experiment. Keep all nine outputs per row together, resample groups within tasks and weight the four task means equally. Intervals use the 0.5% and 99.5% quantiles of 10,000 resamples.
+- NLL uses natural logs. A negative difference favors the experimental method. We resampled groups within tasks, kept all nine outputs for each row together and gave each task equal weight. The interval endpoints are the 0.5% and 99.5% quantiles of 10,000 resamples.
 - Adoption requires favorable results and upper endpoints below zero for all designated two-sided 99% intervals within each question. Numerical noise counts as a tie. This intersection rule bounds the sum of false adoption probabilities at 3% across three questions given valid individual intervals. It gives no simultaneous coverage for supplementary analyses.
 - We froze criteria and primary code internally before scoring N, without external preregistration. Bounds, shared temperature, task exclusions and coarser grouping are supplementary. Intervals condition on the selected tasks and models and exclude full training resampling uncertainty.
-- Repeating downstream fits, predictions and statistics for M and N in an isolated directory matched hashes for 160 files and 192 internal arrays. We reran memory-interrupted reconstruction and statistics sequentially. The rerun uses the same sample.
+- A second run on the same M and N rows reproduced the hashes for 160 files and 192 internal arrays. Reconstruction and statistical analysis ran sequentially after a memory interruption.
 
 ## 2. Comparison with standard calibration
 
@@ -157,7 +157,7 @@ Set the last term to zero for a correct winner and compute its denominator direc
 | Overall contribution of conditional competitor loss | −0.00942424 | [−0.01174279, −0.00731242] |
 | Total loss | +0.00003222 | [−0.00060666, +0.00074737] |
 
-The competitor distribution improved again, but increasing winner probability erased the gain. The competitor contribution divides by all rows rather than only mistakes. We resampled row sums directly to compute intervals.
+Increasing the winner probability offset the reduction in competitor loss. The competitor contribution uses the total row count as its denominator, including correctly classified rows. The intervals use resampled row sums.
 
 ## 4. Contribution of the transfer path
 
@@ -187,7 +187,7 @@ $$
  P_C=p+\beta[\alpha+(1-\alpha)g](x-p)
 $$
 
-Return $p$ if no mass moves. The implementation floors the denominator at $10^{-30}$. Donor information remains, but the 4×4 transport matrix and intermediate node states can be omitted. This equivalence is specific to the coupling and does not extend to arbitrary interlayer communication.
+With zero movement the output is $p$. The implementation floors the denominator at $10^{-30}$. Donor information remains, but the 4×4 transport matrix and intermediate node states can be omitted. This equivalence is specific to the coupling and does not extend to arbitrary interlayer communication.
 
 | Implementations on N | Maximum probability difference | Maximum row-level NLL difference | Probability difference above $10^{-10}$ |
 |---|---:|---:|---:|
@@ -209,17 +209,17 @@ In a supplementary comparison C scored 1.506164, 0.00004969 below A with nominal
 
 ### 4.3 Rewiring at identical transfer volumes
 
-We held donor and recipient totals fixed. Sort each side by teacher state and assign edge flow by overlap length of cumulative mass intervals. Compare identical ordering with reversing recipients alone. Both keep first-step probabilities and total movement fixed while altering the messages. The second target stays fixed, allowing only state-dependent execution rates to differ.
+We sorted donors and recipients by teacher state and assigned flows by the overlap of cumulative mass intervals. Reversing the recipient order changed the messages while preserving donor totals, recipient totals and first-step probabilities. With the second target fixed, only the state-dependent execution rates could change.
 
 - Among 110,592 predictions, 18,733 had at least two donors and two recipients and could be rewired. Maximum errors in row sums, column sums and first-step arrivals stayed below $1.12\times10^{-16}$.
 - Maximum probability changes exceeded $10^{-10}$ for 10,378 outputs. The largest individual probability and NLL differences were 0.007253 and 0.018499.
 - Mean NLL for same minus reverse order was +0.00000016 [−0.00000244, +0.00000282]. Both comparisons of the original C with these alternatives also included zero.
 
-Transport paths can change predictions. Evidence that the original path consistently chooses better predictions is insufficient. A direct formula reproduces the current outer-product coupling.
+Neither ordering consistently reduced NLL. For the original outer-product coupling, the direct formula recovers the same output without storing a transfer matrix.
 
 ## 5. Additional findings and limitations
 
-We applied the inverse temperature estimated on the first 300 v25 rows to every downstream method. This diagnostic preserves the winner but relaxes original margins. It leaves the primary v26 result intact.
+We estimated one inverse temperature on the first 300 v25 rows and applied it to every downstream method. This supplementary test fixes the winner and allows the original margins to shrink.
 
 | Apply a common temperature | M NLL | N NLL |
 |---|---:|---:|
@@ -229,13 +229,13 @@ We applied the inverse temperature estimated on the first 300 v25 rows to every 
 
 On N, A minus v25 was −0.00158272 [−0.00196812, −0.00120498]. The difference vs. direct projection at the same temperature was +0.00008218 [−0.00004342, +0.00020358]. Reducing overconfidence exposed downstream gains without establishing that transport was necessary. Coarser grouping preserved both conclusions.
 
-Full-margin and winner-only comparisons estimate different effects. The first measures performance within a fixed protection region. The second allows calibration to reduce margins. The direct formulas test whether the endpoint can be reproduced without the transfer matrix. The rewiring intervention holds donor and recipient totals fixed to isolate path effects. No comparison justified replacing v26.
+The full-margin comparison restricts all methods to the same feasible set. The winner-only comparison allows calibration to shrink margins. Direct evaluation reproduced the endpoint, and rewiring showed how individual probabilities depended on the path. Neither test supported replacing v26.
 
 ## 6. Replication records and references
 
 Q1, Q2 and Q3 in the [results](../results/a_tests.csv) identify designated controls. Others are supplementary. The original archive included statistical and row-level paths, code, evaluation inputs, coefficients, search traces, donor interventions and rerun hashes. The public package contains aggregate tables.
 
-External calibrators implement transformations from the papers below. The original calibration guide documented fits and numerical conventions. RankGap fits a positive scale to each of three adjacent sorted log-probability gaps. MarginTS fits a positive two-parameter inverse temperature to NLL using the top-two gap. These diagnostic models make no claim to reproduce complete published algorithms.
+External calibrators implement transformations from the papers below. The original calibration guide documented fits and numerical conventions. RankGap fits a positive scale to each of three adjacent sorted log-probability gaps. MarginTS fits a positive two-parameter inverse temperature to NLL using the top-two gap. RankGap and MarginTS serve as diagnostic variants of the published methods.
 
 1. Guo et al., [On Calibration of Modern Neural Networks](https://proceedings.mlr.press/v70/guo17a.html), ICML 2017.
 2. Kull et al., [Beyond Temperature Scaling](https://proceedings.neurips.cc/paper/2019/hash/8ca01ea920679a0fe3728441494041b9-Abstract.html), NeurIPS 2019.

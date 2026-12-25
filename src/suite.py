@@ -1,4 +1,4 @@
-"""Score, reconstruct and audit all candidates in one pass over independent groups."""
+"""Check scores, model packs and candidate grids using one set of fits per prefix."""
 
 from common.data import STAGES
 from common.execution import map_groups

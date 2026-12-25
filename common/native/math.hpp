@@ -32,25 +32,26 @@ inline V average(const double *E, const double *w) {
     return v;
 }
 
-// Log probabilities and the softmax of z serve the a head and the residual expert.
+// The v0.1a estimate and the residual expert use the same feature order as basis().
 struct Features {
     const double *X;
     int d;
-    A q, t, z, g{}, l{}, h{};
+    A q, t, z;
+    A log_t{}, log_q{}, log_z{};
     Features() : X(nullptr), d(0), q{}, t{}, z{} {}
     Features(const double *x, int n, const double *z0, const double *q0, const double *t0)
         : X(x), d(n), q(read4(q0)), t(read4(t0)), z(sm(read4(z0))) {
         for (int i = 0; i < 4; i++) {
-            l[i] = logp(q[i]);
-            g[i] = logp(t[i]);
-            h[i] = logp(z[i]);
+            log_q[i] = logp(q[i]);
+            log_t[i] = logp(t[i]);
+            log_z[i] = logp(z[i]);
         }
     }
     A estimate(const double *w) const {
-        A o{};
+        A logits{};
         auto add = [&](double a) {
             for (int i = 0; i < 4; i++)
-                o[i] += w[i] * a;
+                logits[i] += w[i] * a;
             w += 4;
         };
         add(1.);
@@ -62,19 +63,19 @@ struct Features {
         for (A a : {q, t, z})
             for (double u : a)
                 add(u);
-        for (A a : {g, l})
+        for (A a : {log_t, log_q})
             for (double u : a)
                 add(.35 * (u - sum(a) * .25));
-        for (double u : h)
-            add(.12 * max(-6., min(6., u - sum(h) * .25)));
+        for (double u : log_z)
+            add(.12 * max(-6., min(6., u - sum(log_z) * .25)));
         for (int i = 0; i < 4; i++)
             add(q[i] - t[i]);
         for (int i = 0; i < 4; i++)
-            o[i] += g[i];
-        return sm(o);
+            logits[i] += log_t[i];
+        return sm(logits);
     }
 };
-// The two historical callers used slightly different knot and tolerance conventions.
+// The direct control includes equality at each bound and uses its own bisection tolerance.
 template <bool Control = false> inline A solve(A p, A c, int j) {
     A y{};
     double h = 1.;
@@ -91,41 +92,41 @@ template <bool Control = false> inline A solve(A p, A c, int j) {
             }
         h = max(1., min(4., (1. - constant) / slope));
     }
-    auto at = [&](double l) {
+    auto at = [&](double scale) {
         for (int i = 0; i < 4; i++)
-            y[i] = i == j ? p[i] * l : max(.25 * l * p[i], min(p[i] * l, c[i]));
+            y[i] = i == j ? p[i] * scale : max(.25 * scale * p[i], min(p[i] * scale, c[i]));
         return sum(y);
     };
     if (std::abs(at(h) - 1.) > (Control ? 1.e-13 : 2.e-13)) {
-        double l = 1., r = 4.;
+        double lo = 1., hi = 4.;
         for (int k = 0; k < (Control ? 54 : 55); k++) {
-            double u = (l + r) * .5;
-            double total = at(u);
+            double mid = (lo + hi) * .5;
+            double total = at(mid);
             if (Control ? total <= 1. : total < 1.)
-                l = u;
+                lo = mid;
             else
-                r = u;
+                hi = mid;
         }
-        at((l + r) * .5);
+        at((lo + hi) * .5);
     }
     return y;
 }
 
 inline A locked(A p, A pred, int j, bool keep_tiny = true) {
-    double h = pred[j], ratio[4];
+    double top_mass = pred[j], ratio[4];
     for (int k = 0; k < 4; k++)
         ratio[k] = keep_tiny ? max(std::exp(-1.e-6), p[k] / p[j]) : std::exp(-1.e-6);
     for (int it = 0; it < 3; it++) {
-        double d = 1., s = pred[j];
+        double denominator = 1., numerator = pred[j];
         for (int k = 0; k < 4; k++)
-            if (k != j && pred[k] > h * ratio[k]) {
-                d += ratio[k];
-                s += pred[k];
+            if (k != j && pred[k] > top_mass * ratio[k]) {
+                denominator += ratio[k];
+                numerator += pred[k];
             }
-        h = s / d;
+        top_mass = numerator / denominator;
     }
     for (int k = 0; k < 4; k++)
-        pred[k] = k == j ? h : min(pred[k], h * ratio[k]);
+        pred[k] = k == j ? top_mass : min(pred[k], top_mass * ratio[k]);
     return pred;
 }
 } // namespace shared

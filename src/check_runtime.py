@@ -1,4 +1,4 @@
-"""Regression tests for the optimized execution paths. Never write in the package."""
+"""Regression tests for output selection, cache reuse and worker limits."""
 
 from itertools import combinations
 import os
@@ -29,14 +29,13 @@ def check_outputs(lib):
     model = Frozen(lib)
     f = paths("P")[0]
     d = read_input(f, metadata=False, evaluation_only=True)
-    # Cross the native tile boundary. Never give the predictor a label.
+    # Use one complete tile and one extra row, excluding labels from inference.
     d = {k: (v[:, :33] if k in ("anchor", *HISTORY) else v[:33]) for k, v in d.items() if k != "y"}
     names = requested("P", None)
     pack = load_pack(f.stem, full=True)
     for inactive in (False, True):
         if inactive:
-            # All versions inactive. The cumulative envelope and numeric
-            # guard must still be honored.
+            # Zero blends still require the cumulative floor and numerical guard.
             pack["flow"][:, 1] = 0.0
             pack["strict"][:] = 0.0
             pack["theta"][:] = PAIR_KEYS[0]
@@ -51,10 +50,10 @@ def check_outputs(lib):
                     np.testing.assert_array_equal(full[name], subset[name])
     for name in ("x", "z", "q", "t", "anchor"):
         for value in (np.inf, np.nan):
-            a = d[name].copy()
-            a.flat[-1] = value
+            corrupt = d[name].copy()
+            corrupt.flat[-1] = value
             with np.testing.assert_raises(ValueError):
-                model.select(dict(d, **{name: a}), prepared, "c")
+                model.select(dict(d, **{name: corrupt}), prepared, "c")
     for name in ("q", "t", "anchor"):
         with np.testing.assert_raises(ValueError):
             model.evaluate(dict(d, **{name: d[name] * 0.5}), prepared)
@@ -76,30 +75,33 @@ def check_cache():
     d = read_input(f, metadata=False, history=False)
     x, t, y = d["x"], d["t"], d["y"][:PREFIX]
     seed = int(f.stem[-4:])
-    s = {"fits": 0, "hits": 0}
+    stats = {"fits": 0, "hits": 0}
     with TemporaryDirectory() as tmp, patch.dict(os.environ, RDT_CACHE_DIR=tmp, RDT_EXPERT_CACHE="1"):
         args = (x[:PREFIX], y, seed, t[:PREFIX])
-        initial = trees(*args, stats=s)
-        warm = trees(*args, stats=s)
-        require(s == {"fits": 5, "hits": 5}, "unexpected training/cache counts")
+        initial = trees(*args, stats=stats)
+        warm = trees(*args, stats=stats)
+        require(stats == {"fits": 5, "hits": 5}, "unexpected training/cache counts")
         (archive,) = Path(tmp, "experts").glob("*.zip")
         archive.write_bytes(b"incomplete")
-        rebuilt = trees(*args, stats=s)
-        require(s == {"fits": 10, "hits": 5}, "corrupted cache was not repaired")
+        rebuilt = trees(*args, stats=stats)
+        require(stats == {"fits": 10, "hits": 5}, "corrupted cache was not repaired")
         for key in initial:
             np.testing.assert_array_equal(initial[key], warm[key])
             np.testing.assert_array_equal(initial[key], rebuilt[key])
-        a, b, c = x[:TRAIN], y[:TRAIN], lp(t[:TRAIN])
-        original = tree_fit.model_key(a, b, seed, c)
+        train_x, train_y, baseline = x[:TRAIN], y[:TRAIN], lp(t[:TRAIN])
+        original = tree_fit.model_key(train_x, train_y, seed, baseline)
         for values in (
-            (a + 1, b, seed, c),
-            (a, (b + 1) % 4, seed, c),
-            (a, b, seed + 1, c),
-            (a, b, seed, c + 1),
+            (train_x + 1, train_y, seed, baseline),
+            (train_x, (train_y + 1) % 4, seed, baseline),
+            (train_x, train_y, seed + 1, baseline),
+            (train_x, train_y, seed, baseline + 1),
         ):
             require(tree_fit.model_key(*values) != original, "stale training key")
         with patch.dict(tree_fit.PARAMETERS, depth=5):
-            require(tree_fit.model_key(a, b, seed, c) != original, "settings missing from key")
+            require(
+                tree_fit.model_key(train_x, train_y, seed, baseline) != original,
+                "settings missing from key",
+            )
         shared = SharedTrees()
         shared.predict(x, y, seed, t, None)
         with np.testing.assert_raises(ValueError):
