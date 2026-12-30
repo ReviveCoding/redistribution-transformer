@@ -26,10 +26,12 @@ The [synthetic dataset](src/demo.py) has 300 training rows, 300 validation rows 
 | Command | Checks |
 |---|---|
 | `bash verify.sh --python --demo` | 4,096 projection cases, tied maxima and the constraints on all six outputs |
-| `bash verify.sh --demo` with `g++` | Python checks, 438 candidate comparisons, Python/C++ agreement and consistency between single and joint output requests |
+| `bash verify.sh --demo` with `g++` | Python checks, 438 candidate comparisons, probability and winner agreement on all six outputs, native tie handling and single versus joint requests |
 | `sha256sum --quiet -c SHA256SUMS` | Integrity of the files in the current checkout |
 
 [Frozen inference](docs/Weights.md) uses [72 trained models](https://github.com/ReviveCoding/redistribution-transformer/releases/download/weights-v0.1.0/rdt-models.zip) ([release notes and checksums](https://github.com/ReviveCoding/redistribution-transformer/releases/tag/weights-v0.1.0)) without refitting. Replaying the [original experiments](docs/Archive.md) also requires the study inputs. The public release contains aggregate results and excludes individual records, identifiers and evaluation labels.
+
+With the full archive, `bash verify.sh --jobs 4 --parity` compares 5,009,472 four-class forecasts across NumPy, the frozen interface and direct C++ inference. The [reference check](docs/Archive.md#numerical-parity-and-exact-reproduction) also verifies the original probability hashes and requires the raw refit to agree without a tie adjustment.
 
 ## Stage O results
 

@@ -22,6 +22,7 @@ from common.selection import ROWS, TIE, risk
 from common.validation import envelope
 from common.execution import map_groups
 from src.frozen import Frozen
+from src.check_free import check_free
 
 
 def require(ok, reason):
@@ -122,6 +123,7 @@ def check_ties():
 
 
 def check_native(lib):
+    check_free(lib)
     model = Frozen(lib)
     # A 65-row batch covers two 32-row tiles and the scalar tail.
     for stage, name in (("I", "vietnam_2202"), ("H", "life_2103"), ("P", "family_2101")):

@@ -24,7 +24,9 @@ usage() {
         "--frozen [STAGE ...]    replay saved models (requires g++)" \
         "--suite                 refit, rebuild and audit with shared trees (requires g++)" \
         "--rebuild               reconstruct all 72 model packs" \
+        "--parity                compare NumPy, frozen and native predictions and winners" \
         "--exact                 compare probability bytes with archived hashes" \
+        "--reference             reproduce both hash sets with the archive CPU dispatch" \
         "--check                 test storage, geometry and available kernels" \
         "--grid                  compare all C++ and Python candidates (requires g++)" \
         "--profile [STAGE [N]]   time one stage serially, default P, 3 trials"
@@ -48,7 +50,7 @@ if [[ "$cache" = no && "$RDT_EXPERT_CACHE" = 1 ]]; then fail "Conflicting cache 
 if [[ -v RDT_OUTPUTS && "${1:-}" != --frozen ]]; then fail "--outputs requires --frozen"; fi
 if [[ "$RDT_EXPERT_CACHE" = 1 && "${1:-}" = --frozen ]]; then fail "--frozen uses archived models"; fi
 case "${1:-}" in
-    --demo|--check|--grid|--rebuild|--suite|--exact)
+    --demo|--check|--grid|--parity|--rebuild|--suite|--exact|--reference)
         if (( $# != 1 )); then usage >&2; exit 2; fi ;;
     --profile)
         if (( $# > 3 )) || ! [[ "${2-P}" =~ ^[H-P]$ && "${3-3}" =~ ^[1-9][0-9]*$ ]]; then
@@ -68,6 +70,18 @@ esac
 if [[ "${1:-}" != --demo && ! -d common/prefix ]]; then
     fail "Research archive missing. Run bash verify.sh --demo to use synthetic data."
 fi
+if [[ "${1:-}" == --reference ]]; then
+    [[ "$backend" == auto ]] || fail "--reference requires Python and C++"
+    # Use NumPy's runtime CPU test before requesting an AVX-512 BLAS kernel.
+    # Never force that kernel on CPUs where the OS cannot save the registers.
+    unset NPY_DISABLE_CPU_FEATURES OPENBLAS_CORETYPE
+    python - <<'PY'
+from numpy._core._multiarray_umath import __cpu_features__
+if not __cpu_features__.get("AVX512_SKX"):
+    raise SystemExit("Reference dispatch needs AVX512_SKX. See docs/Archive.md for the tested host.")
+PY
+    export OPENBLAS_CORETYPE=SkylakeX
+fi
 if [ "$backend" = auto ] && command -v g++ >/dev/null; then
     build_dir=$(mktemp -d)
     trap 'rm -rf -- "$build_dir"' EXIT
@@ -76,7 +90,7 @@ if [ "$backend" = auto ] && command -v g++ >/dev/null; then
     export RDT_KERNELS
 fi
 case "${1:-}" in
-    --grid|--frozen|--suite)
+    --grid|--frozen|--suite|--parity|--reference)
         if [[ -z "${RDT_KERNELS:-}" ]]; then fail "This mode requires g++ and the native backend"; fi ;;
 esac
 case "${1:-}" in
@@ -84,6 +98,8 @@ case "${1:-}" in
     --suite) python -m src.suite ;;
     --rebuild) python -m src.rebuild ;;
     --grid) python -m src.check --grid ;;
+    --parity) python -m src.parity ;;
+    --reference) python -m src.exact && python -m src.parity --require-raw ;;
     --exact) python -m src.exact ;;
     --check) python -m src.check ;;
     --profile) shift; python -m src.profile_costs "$@" ;;

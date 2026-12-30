@@ -15,6 +15,23 @@ enum Slot : unsigned {
     All = 63u
 };
 
+// Keep the ordinary expert mixture for the protected heads. For b_free,
+// resolve near ties with a fixed six-term reduction on every native ABI.
+// The last two terms must be added together before the final addition.
+inline A free_output(const double *E, const double *mix, A value) {
+    const double high = *std::max_element(value.begin(), value.end());
+    int tied = 0;
+    for (double v : value)
+        tied += high - v <= 8 * std::numeric_limits<double>::epsilon();
+    if (tied > 1) {
+        for (int k = 0; k < 4; ++k) {
+            auto term = [&](int e) { return E[4 * e + k] * mix[e]; };
+            value[k] = ((term(0) + term(2)) + (term(1) + term(3))) + (term(4) + term(5));
+        }
+    }
+    return value;
+}
+
 // Active outputs are written in ABI order, four numbers for each set bit.
 inline int heads(unsigned mask, const Features &f, A p, int j, const double *flow, const double *E,
                  A free_probs, const double *mix, const double *theta, double strict, double *out) {
@@ -33,7 +50,7 @@ inline int heads(unsigned mask, const Features &f, A p, int j, const double *flo
         out += 4;
     }
     if (mask & Free)
-        write(free_probs);
+        write(free_output(E, mix, free_probs));
     if (mask & Winner)
         write(locked(p, free_probs, j));
     if (mask & (Relay | Guard)) {
@@ -101,7 +118,6 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
     const bool need_experts = E_out || need_mix || need_relay;
     const auto *trees = splits(params, n);
     const int split_count = need_experts ? int(params[0]) : 0;
-    bool near_tie = false;
     auto row = [&](int i, const TreeScores &scores) {
         const Features f = (need_experts || need_flow)
                                ? Features(X + std::size_t(i) * n, n, z + 4 * i, q + 4 * i, t + 4 * i)
@@ -113,15 +129,6 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
                 std::copy(E, E + 24, E_out + 24 * std::size_t(i));
         }
         const A free_probs = need_mix ? average(E, mix) : A{};
-        if constexpr (Checked) {
-            if ((mask & Free) && !near_tie) {
-                const double v = *std::max_element(free_probs.begin(), free_probs.end());
-                int count = 0;
-                for (double a : free_probs)
-                    count += v - a <= 8 * std::numeric_limits<double>::epsilon();
-                near_tie = count > 1;
-            }
-        }
         for (int k = 0; k < seeds; k++) {
             const std::size_t offset = std::size_t(k) * rows + i;
             const auto ref = read4(p + 4 * offset);
@@ -154,7 +161,7 @@ int evaluate(int rows, int n, int seeds, unsigned mask, const double *X, const d
         if (status)
             return status;
     }
-    return near_tie ? 1 : 0;
+    return 0;
 }
 } // namespace
 
@@ -179,7 +186,7 @@ extern "C" int run_rows(int rows, int n, int seeds, const double *X, const doubl
                            E_out);
 }
 
-// Status 1 asks the caller to resolve a near tie in b_free using NumPy reduction order.
+// A successful call returns final b_free values, including near ties.
 extern "C" int run_selected(int rows, int n, unsigned mask, const double *X, const double *z,
                             const double *q, const double *t, const double *p, const double *flow,
                             const double *params, const double *mix, const double *theta,
@@ -192,4 +199,50 @@ extern "C" int run_selected(int rows, int n, unsigned mask, const double *X, con
 
 extern "C" int validate_forest(const double *params, std::size_t length, int n) {
     return shared::valid_forest(params, length, n) ? 0 : -1;
+}
+
+// Independent native replay of the sixth study output. The fifth raw ABI slot
+// is the guarded control. The cumulative rule needs three earlier forecasts.
+// The caller supplies one seed, validated by Frozen.prepare, and contiguous
+// (rows, 4) probabilities plus the (rows, 6, 4) expert block from run_selected.
+extern "C" int run_cumulative(int rows, const double *anchor, const double *first,
+                              const double *strict, const double *p22, const double *p23,
+                              const double *p24, const double *experts, const double *mix,
+                              const double *policy, double *out) {
+    if (rows < 1 || !anchor || !first || !strict || !p22 || !p23 || !p24 ||
+        !experts || !mix || !policy || !out)
+        return -1;
+    auto margins = [](const double *v) {
+        const double top = *std::max_element(v, v + 4);
+        shared::A result;
+        for (int k = 0; k < 4; ++k)
+            result[k] = std::log(top / v[k]);
+        return result;
+    };
+    for (int i = 0; i < rows; ++i) {
+        const std::size_t offset = std::size_t(i) * 4;
+        if (!valid_probabilities(anchor + offset))
+            return -2;
+        const auto base = margins(anchor + offset);
+        auto floor = base;
+        for (auto block : {first, strict, p22, p23, p24}) {
+            if (!valid_probabilities(block + offset))
+                return -2;
+            const auto m = margins(block + offset);
+            for (int k = 0; k < 4; ++k)
+                floor[k] = std::max(floor[k], m[k]);
+        }
+        for (double &v : floor)
+            v = -v;
+        const auto p = shared::sm(floor);
+        const int winner = std::max_element(p.begin(), p.end()) - p.begin();
+        double prediction[9];
+        replay28::from_experts(p, winner, experts + 6 * offset, mix, policy, 0, prediction);
+        auto capped = margins(prediction + 5);
+        for (int k = 0; k < 4; ++k)
+            capped[k] = -std::min(capped[k], base[k] + std::log(4.));
+        const auto result = shared::sm(capped);
+        std::copy(result.begin(), result.end(), out + offset);
+    }
+    return 0;
 }

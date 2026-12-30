@@ -11,6 +11,8 @@ from common.validation import check, envelope, requested
 from src import a, b, c
 from src.check import check_projection, check_ties, _score_grid
 from src.frozen import Frozen
+from src.check_free import check_free
+from src.parity import agreement, native_outputs
 
 
 def synthetic(seed=2026):
@@ -91,9 +93,12 @@ def train_and_predict(d, native):
         inputs.update({key: d[key][:, TEST] for key in ("anchor", "p22", "p23", "p24")})
         engine = Frozen(native)
         model = engine.prepare(pack)
+        direct = native_outputs(engine, model, inputs, tuple(expected))
         actual = engine.select(inputs, model, tuple(expected))
         for name, ref in expected.items():
             np.testing.assert_allclose(actual[name], ref, atol=1e-10, rtol=0, err_msg=name)
+            agreement(ref, actual[name], name)
+            agreement(ref, direct[name], name)
             single = engine.select(inputs, model, (name,))[name]
             np.testing.assert_array_equal(single, actual[name])
         print(f"Python and C++ agree on {comparisons} candidate checks and all six outputs.")
@@ -105,6 +110,8 @@ def main():
     check_ties()
     data, truth = synthetic()
     native = os.environ.get("RDT_KERNELS")
+    if native:
+        check_free(native)
     outputs = train_and_predict(data, native)
     if not native:
         print("Python checks only. C++ parity was skipped.")

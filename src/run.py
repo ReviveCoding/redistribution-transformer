@@ -40,7 +40,7 @@ def _pool(files, cumulative):
     return data, labels
 
 
-def _predict_group(files, outputs=None, *, shared=None):
+def _predict_group(files, outputs=None, *, shared=None, raw_refit=False, audit_free=None):
     names = requested(files[0].parent.name, outputs)
     cumulative = EXTRA in names
     need_a = "a" in names or cumulative
@@ -53,6 +53,13 @@ def _predict_group(files, outputs=None, *, shared=None):
     features = prepare(data) if (b_modes or need_c or (need_a and flow[:, 1].any())) else None
     if b_modes or need_c:
         channels, mix_weights = experts(data, features, shared=shared)
+    if "free" in b_modes:
+        # All seeds share the free mixture. Keep the unadjusted result for
+        # the historical byte test, including any solver roundoff.
+        raw = channels["mix"][TEST]
+        free = raw if raw_refit else b.replay_free(channels, mix_weights, data["stem"])
+        if audit_free is not None:
+            audit_free(raw, free)
     if need_c:
         expert_probs = np.stack([channels[channel] for channel in CHANNELS], 1)
     for seed_idx, seed in enumerate(SEEDS):
@@ -69,6 +76,8 @@ def _predict_group(files, outputs=None, *, shared=None):
             b_outputs = b.predict(
                 p, channels, data["y"], b_modes, evaluation_only=True, keep_strict=cumulative
             )
+            if "free" in b_outputs:
+                b_outputs["free"] = free
             for name, z in b_outputs.items():
                 if "b_" + name in names:
                     out["b_" + name] = z[TEST] if cumulative and name == "strict" else z

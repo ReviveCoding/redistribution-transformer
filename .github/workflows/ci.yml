@@ -45,6 +45,7 @@ jobs:
           log="$RUNNER_TEMP/rdt-parity.log"
           bash verify.sh --no-cache --demo | tee "$log"
           # The demo can also finish successfully without a native backend.
+          grep -Fxq 'Native scalar, batch, selected and refit tie checks passed.' "$log"
           grep -Fxq 'Python and C++ agree on 438 candidate checks and all six outputs.' "$log"
       - name: Check that tracked files are unchanged
         run: git diff --exit-code HEAD --

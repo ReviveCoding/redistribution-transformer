@@ -107,7 +107,7 @@ class Frozen:
         )
         if status in (-1, -2):
             raise ValueError("invalid feature or probability input")
-        if status not in (0, 1):
+        if status != 0:
             raise ArithmeticError(f"native row evaluation failed ({status})")
         return out, channels, status
 
@@ -125,20 +125,7 @@ class Frozen:
             or inputs[4].shape != (3, rows, 4)
         ):
             raise ValueError("invalid feature shape")
-        out, experts, ambiguous = self._call(inputs, model, mask, keep)
-        if ambiguous:
-            # Match NumPy reduction order where rounding could change the winning class.
-            offset = 4 if mask & 1 else 0
-            free = out[0, :, offset : offset + 4]
-            tied = (free.max(1, keepdims=True) - free <= 8 * np.finfo(float).eps).sum(1) > 1
-            if experts is not None:
-                channels = experts[tied]
-            else:
-                subset = tuple(_double(a[tied]) for a in inputs[:4]) + (_double(inputs[4][:, tied]),)
-                _, channels, _ = self._call(subset, model, BITS["b_free"], True)
-            out[:, tied, offset : offset + 4] = (
-                np.ascontiguousarray(channels.transpose(0, 2, 1)) @ model.arrays[2]
-            )
+        out, experts, _ = self._call(inputs, model, mask, keep)
         return out, experts
 
     def evaluate(self, d, pack, cumulative=False):
